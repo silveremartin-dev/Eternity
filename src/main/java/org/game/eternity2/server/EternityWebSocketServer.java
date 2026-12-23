@@ -48,15 +48,42 @@ public class EternityWebSocketServer extends WebSocketServer {
     private final EternityServer gameServer;
     private final Gson gson = new Gson();
     private final Map<WebSocket, String> authenticatedUsers = new ConcurrentHashMap<>();
+    private final org.game.eternity2.server.security.JwtProvider jwtProvider =
+            new org.game.eternity2.server.security.JwtProvider();
 
     public EternityWebSocketServer(int port, EternityServer gameServer) {
         super(new InetSocketAddress(port));
         this.gameServer = gameServer;
+        setReuseAddr(true);
     }
 
     @Override
     public void onOpen(WebSocket conn, ClientHandshake handshake) {
+        String origin = handshake != null ? handshake.getFieldValue("Origin") : null;
+        if (origin != null && !origin.isEmpty() && !isAllowedOrigin(origin)) {
+            logger.warn("Rejected WebSocket connection from disallowed origin: {}", origin);
+            conn.close(1008, "Disallowed origin");
+            return;
+        }
         logger.info("New WebSocket connection: {}", conn.getRemoteSocketAddress());
+    }
+
+    private boolean isAllowedOrigin(String origin) {
+        String allowedEnv = System.getenv("WS_ALLOWED_ORIGINS");
+        if (allowedEnv != null && !allowedEnv.isBlank()) {
+            for (String allowed : allowedEnv.split(",")) {
+                if (origin.equalsIgnoreCase(allowed.trim())) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        // Default: allow localhost / 127.0.0.1 / null (local file:// web client)
+        return origin.equals("null")
+                || origin.startsWith("http://localhost")
+                || origin.startsWith("https://localhost")
+                || origin.startsWith("http://127.0.0.1")
+                || origin.startsWith("https://127.0.0.1");
     }
 
     @Override
@@ -100,30 +127,66 @@ public class EternityWebSocketServer extends WebSocketServer {
         JsonObject response = new JsonObject();
         response.addProperty("command", "SERVER_STATS");
         response.addProperty("activeClients", serverStats.getActiveClients());
+        response.addProperty("piecesPerSecond", serverStats.getPiecesPerSecond());
         response.addProperty("totalJobs", stats.total());
         response.addProperty("completedJobs", stats.completed());
         response.addProperty("completionPercentage", stats.getCompletionPercentage());
         org.game.eternity2.model.BoardPrimitive masterBoard = gameServer.getMasterBoard();
-        response.addProperty("bestScore", masterBoard != null ? masterBoard.computeScore() : 0);
+        if (masterBoard != null) {
+            int w = masterBoard.getWidth();
+            int h = masterBoard.getHeight();
+            int maxScore = (w - 1) * h + w * (h - 1) + 2 * w + 2 * h;
+            response.addProperty("bestScore", masterBoard.computeScore());
+            response.addProperty("maxScore", maxScore);
+            response.addProperty("boardWidth", w);
+            response.addProperty("boardHeight", h);
+            response.addProperty("placedCount", masterBoard.getPlacedCount());
+        } else {
+            response.addProperty("bestScore", 0);
+            response.addProperty("maxScore", 0);
+            response.addProperty("placedCount", 0);
+        }
         response.addProperty("uptimeMs", serverStats.getUptimeMs());
 
         conn.send(gson.toJson(response));
     }
 
     private void handleLogin(WebSocket conn, JsonObject json) {
-        if (!json.has("username")) {
-            sendError(conn, "Missing username");
+        // Support JWT token authentication
+        if (json.has("token")) {
+            String token = json.get("token").getAsString();
+            String tokenUser = jwtProvider.getUsername(token);
+            if (tokenUser == null || tokenUser.isBlank()) {
+                sendError(conn, "Invalid or expired JWT token");
+                return;
+            }
+            authenticatedUsers.put(conn, tokenUser);
+            JsonObject response = new JsonObject();
+            response.addProperty("command", "LOGIN_SUCCESS");
+            response.addProperty("message", "Welcome " + tokenUser);
+            conn.send(gson.toJson(response));
+            return;
+        }
+
+        if (!json.has("username") || !json.has("password")) {
+            sendError(conn, "Missing username or password");
             return;
         }
         String username = json.get("username").getAsString();
-        String password = json.has("password") ? json.get("password").getAsString() : null;
+        String password = json.get("password").getAsString();
+        if (username.isBlank() || password.isBlank()) {
+            sendError(conn, "Username and password must not be empty");
+            return;
+        }
 
-        if (password != null && gameServer.getUserDatabase() != null) {
-            if (!gameServer.getUserDatabase().authenticateUser(username, password)) {
-                if (!gameServer.getUserDatabase().registerUser(username, password)) {
-                    sendError(conn, "Authentication failed");
-                    return;
-                }
+        if (gameServer.getUserDatabase() == null) {
+            sendError(conn, "Authentication service unavailable");
+            return;
+        }
+        if (!gameServer.getUserDatabase().authenticateUser(username, password)) {
+            if (!gameServer.getUserDatabase().registerUser(username, password)) {
+                sendError(conn, "Authentication failed");
+                return;
             }
         }
         authenticatedUsers.put(conn, username);
@@ -140,21 +203,18 @@ public class EternityWebSocketServer extends WebSocketServer {
             return;
         }
 
-        // In a real implementation, we would fetch a job from gameServer.jobManager
-        // For now, we'll send a dummy job or hook into the existing job system if
-        // possible
-        // Since JobManager is private in EternityServer, we might need to expose it or
-        // add a method
-
-        // Sending a placeholder response
         JsonObject response = new JsonObject();
         response.addProperty("command", "NO_JOB");
-        response.addProperty("message", "WebSocket job dispatch not fully implemented yet");
+        response.addProperty("message", "WebSocket job dispatch not yet implemented; use TCP or gRPC worker clients");
         conn.send(gson.toJson(response));
     }
 
     private void handleResultSubmission(WebSocket conn, JsonObject json) {
-        // Handle result
+        if (!authenticatedUsers.containsKey(conn)) {
+            sendError(conn, "Not authenticated");
+            return;
+        }
+        sendError(conn, "WebSocket result submission not yet implemented; use TCP or gRPC worker clients");
     }
 
     private void sendError(WebSocket conn, String message) {

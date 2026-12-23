@@ -1,9 +1,9 @@
 # Build stage
-FROM maven:3.9.6-eclipse-temurin-21 AS build
+FROM maven:3.9.9-eclipse-temurin-25 AS build
 WORKDIR /app
 
 # Install dependencies for downloading flatc
-RUN apt-get update && apt-get install -y wget unzip
+RUN apt-get update && apt-get install -y wget unzip && rm -rf /var/lib/apt/lists/*
 
 # Download FlatBuffers compiler (flatc) for Linux
 # Using version 23.5.26 to match pom.xml
@@ -16,21 +16,22 @@ COPY pom.xml .
 COPY src ./src
 COPY tools ./tools
 
-# Run Maven build with the Linux flatc executable path
-RUN mvn clean package -DskipTests -Dflatc.executable=/usr/local/bin/flatc
+# Run Maven build and copy runtime dependencies
+RUN mvn clean package dependency:copy-dependencies -DskipTests -Dflatc.executable=/usr/local/bin/flatc
 
 # Runtime stage
-FROM eclipse-temurin:21-jre-jammy
+FROM eclipse-temurin:25-jre-noble
 WORKDIR /app
 
 # Create a non-root user for security
 RUN groupadd -r eternity && useradd -r -g eternity eternity
 
-# Copy the built artifact
-COPY --from=build /app/target/eternity-1.0-SNAPSHOT.jar app.jar
+# Copy the built artifact and runtime dependencies
+COPY --from=build /app/target/eternity-1.0-SNAPSHOT.jar /app/app.jar
+COPY --from=build /app/target/dependency /app/libs
 
-# Expose ports (Server port, gRPC port if different)
-EXPOSE 8080 50051
+# Expose EternityServer ports (TCP, WebSocket, gRPC, Prometheus/Health)
+EXPOSE 12345 12346 12347 12348
 
 # Set ownership
 RUN chown -R eternity:eternity /app
@@ -38,8 +39,7 @@ RUN chown -R eternity:eternity /app
 USER eternity
 
 # Environment variables
-ENV SERVER_PORT=8080
 ENV REDIS_HOST=localhost
 ENV REDIS_PORT=6379
 
-ENTRYPOINT ["java", "-jar", "app.jar"]
+ENTRYPOINT ["java", "--enable-preview", "-cp", "/app/app.jar:/app/libs/*", "org.game.eternity2.server.EternityServer"]

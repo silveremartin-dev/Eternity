@@ -71,6 +71,7 @@ public class ServerApp extends Application {
     private Label selectedFileLabel;
     private java.io.File selectedPuzzleFile;
     private org.game.eternity2.model.UnifiedPuzzle currentPuzzle;
+    private java.util.concurrent.ScheduledExecutorService uiUpdaterScheduler;
 
     public void start(Stage primaryStage) {
         primaryStage.setTitle("Eternity Server - Distributed Solver");
@@ -255,8 +256,10 @@ public class ServerApp extends Application {
 
                 long[] pieces = org.game.eternity2.io.PuzzleLoaderWriter.toPrimitives(currentPuzzle);
                 java.util.List<org.game.eternity2.model.Hint> hints = new java.util.ArrayList<>();
-                for (org.game.eternity2.model.UnifiedPuzzle.HintData hd : currentPuzzle.hints) {
-                    hints.add(new org.game.eternity2.model.Hint(hd.x, hd.y, hd.pieceId, hd.rotation));
+                if (currentPuzzle.hints != null) {
+                    for (org.game.eternity2.model.UnifiedPuzzle.HintData hd : currentPuzzle.hints) {
+                        hints.add(new org.game.eternity2.model.Hint(hd.x, hd.y, hd.pieceId, hd.rotation));
+                    }
                 }
 
                 server.initializeGame(currentPuzzle.width, currentPuzzle.height, "Scanline", hints, pieces);
@@ -353,13 +356,13 @@ public class ServerApp extends Application {
     }
 
     private void startUIUpdater() {
-        java.util.concurrent.ScheduledExecutorService scheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+        uiUpdaterScheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r);
             t.setDaemon(true);
             return t;
         });
 
-        scheduler.scheduleAtFixedRate(() -> {
+        uiUpdaterScheduler.scheduleAtFixedRate(() -> {
             if (server != null && server.isRunning()) {
                 long now = System.currentTimeMillis();
                 long delta = now - lastTickTimeMillis;
@@ -419,7 +422,11 @@ public class ServerApp extends Application {
             }
         }
         if (combo.getItems().isEmpty()) {
-            combo.getItems().addAll("16x16_eternity2", "4x4_demo", "6x6_training");
+            combo.getItems().addAll(
+                    "puzzle_16x16_empty_board",
+                    "puzzle_4x4_empty_board",
+                    "puzzle_6x6_empty_board",
+                    "puzzle_12x6_empty_board");
         }
     }
 
@@ -461,6 +468,10 @@ public class ServerApp extends Application {
 
     @Override
     public void stop() throws Exception {
+        if (uiUpdaterScheduler != null) {
+            uiUpdaterScheduler.shutdownNow();
+            uiUpdaterScheduler = null;
+        }
         if (server != null && server.isRunning()) {
             server.stopServer();
         }

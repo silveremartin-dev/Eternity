@@ -87,16 +87,20 @@ public class JobExecutor {
         long startBacktracks = hybridSolver.getTotalBacktracks();
 
         BoardPrimitive board = job.getInitialBoard();
-        logger.info("Starting job {}: Hybrid solving mode with seed {}", job.getJobId(), job.getSeed());
+        logger.info("Starting job {}: Hybrid solving mode (GPU={}) with seed {}",
+                job.getJobId(), useGPU, job.getSeed());
         hybridSolver.setSeed(job.getSeed());
 
         BoardPrimitive result = hybridSolver.computeTessellation(board);
+        if (cancelled) {
+            logger.info("Job {} was cancelled before completion", job.getJobId());
+            return null;
+        }
 
         long elapsed = System.currentTimeMillis() - startTime;
-        long backtracksDone = hybridSolver.getTotalBacktracks() - startBacktracks;
+        long backtracksDone = Math.max(0L, hybridSolver.getTotalBacktracks() - startBacktracks);
 
         statistics.addComputeTime(elapsed);
-        statistics.addBacktracks(backtracksDone);
         statistics.incrementJobsCompleted();
 
         // Update PPS based on backtracks for hybrid engine
@@ -118,5 +122,6 @@ public class JobExecutor {
 
     public void cancel() {
         cancelled = true;
+        hybridSolver.cancel();
     }
 }

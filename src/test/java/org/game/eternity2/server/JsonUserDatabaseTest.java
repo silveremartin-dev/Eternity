@@ -17,6 +17,9 @@ package org.game.eternity2.server;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -25,11 +28,14 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class JsonUserDatabaseTest {
 
+    @TempDir
+    Path tempDir;
+
     private JsonUserDatabase database;
 
     @BeforeEach
     void setUp() {
-        database = new JsonUserDatabase();
+        database = new JsonUserDatabase(tempDir.resolve("users-test.json"));
     }
 
     @Test

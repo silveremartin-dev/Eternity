@@ -63,22 +63,25 @@ public class EternityServer {
     private int port;
     private ServerUI gui;
     private ServerSocket serverSocket;
-    private boolean isRunning;
+    private volatile boolean isRunning;
     private ExecutorService clientExecutor;
-    private List<ClientHandler> clients;
+    private final List<ClientHandler> clients;
+    private final Object boardLock = new Object();
+    private final Object checkpointLock = new Object();
 
-    private BoardPrimitive masterBoard;
+    private volatile BoardPrimitive masterBoard;
     private JobManager jobManager;
     private JsonUserDatabase userDatabase;
     private ServerStatistics statistics;
     private EternityWebSocketServer webSocketServer;
     private Server grpcServer;
     private com.sun.net.httpserver.HttpServer metricsServer;
+    private ExecutorService metricsExecutor;
 
     private RedisConnectionManager redisManager;
     private ConstraintCache constraintCache;
-    private java.util.Map<String, Double> clientThroughput = new java.util.concurrent.ConcurrentHashMap<>();
-    private long[] activePieces;
+    private final java.util.Map<String, Double> clientThroughput = new java.util.concurrent.ConcurrentHashMap<>();
+    private volatile long[] activePieces;
 
     public EternityServer(int port) {
         this.port = port;
@@ -107,10 +110,6 @@ public class EternityServer {
         });
         throughputThread.setDaemon(true);
         throughputThread.start();
-
-        // Start WebSocket server on port + 1
-        this.webSocketServer = new EternityWebSocketServer(port + 1, this);
-        this.webSocketServer.start();
 
         // Initialize Redis components with environment-based configuration
         try {
@@ -160,7 +159,7 @@ public class EternityServer {
         // Select strategy
         WorkStrategy strategy;
         if ("Scanline".equalsIgnoreCase(strategyName)) {
-            strategy = new BorderFirstStrategy(); // Placeholder
+            strategy = new org.game.eternity2.server.strategy.ScanlineStrategy();
         } else {
             strategy = new BorderFirstStrategy();
         }
@@ -204,31 +203,32 @@ public class EternityServer {
         // Virtual thread per task executor
         this.clientExecutor = Executors.newVirtualThreadPerTaskExecutor();
         this.isRunning = true;
-        
+
+        // Start WebSocket server on port + 1
+        try {
+            this.webSocketServer = new EternityWebSocketServer(port + 1, this);
+            this.webSocketServer.start();
+        } catch (Exception e) {
+            logger.warn("Failed to start WebSocket server on port {}: {}", port + 1, e.getMessage());
+        }
+
         Thread serverThread = new Thread(() -> {
             try {
                 serverSocket = new ServerSocket(port);
                 if (gui != null) {
-                    gui.log(timestamp() + " Server started on port " + port + " (Fixed Thread Pool)");
+                    gui.log(timestamp() + " Server started on port " + port + " (Virtual Threads)");
                     gui.setServerStatus(true);
                 }
                 while (isRunning) {
                     try {
                         Socket clientSocket = serverSocket.accept();
+                        clientSocket.setSoTimeout(300_000);
                         if (gui != null) {
                             gui.log(timestamp() + " New connection from " + clientSocket.getInetAddress());
                         }
                         ClientHandler handler = new ClientHandler(clientSocket);
 
-                        // Thread-safe concurrent update
-                        synchronized (clients) {
-                            clients.add(handler);
-                            if (gui != null) {
-                                gui.updateClientCount(clients.size());
-                            }
-                        }
-
-                        // Submit to Virtual Thread pool
+                        // Submit to Virtual Thread pool (handler registers itself once streams are ready)
                         clientExecutor.submit(handler);
                     } catch (IOException e) {
                         if (isRunning && gui != null) {
@@ -271,8 +271,9 @@ public class EternityServer {
                 byte[] bytes = body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
                 exchange.sendResponseHeaders(200, bytes.length);
-                exchange.getResponseBody().write(bytes);
-                exchange.getResponseBody().close();
+                try (java.io.OutputStream os = exchange.getResponseBody()) {
+                    os.write(bytes);
+                }
             });
             metricsServer.createContext("/health", exchange -> {
                 String body = "{\"status\":\"UP\"}";
@@ -280,8 +281,9 @@ public class EternityServer {
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
                 exchange.sendResponseHeaders(200, bytes.length);
-                exchange.getResponseBody().write(bytes);
-                exchange.getResponseBody().close();
+                try (java.io.OutputStream os = exchange.getResponseBody()) {
+                    os.write(bytes);
+                }
             });
             metricsServer.createContext("/ready", exchange -> {
                 String body = "{\"status\":\"READY\"}";
@@ -289,10 +291,12 @@ public class EternityServer {
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
                 exchange.sendResponseHeaders(200, bytes.length);
-                exchange.getResponseBody().write(bytes);
-                exchange.getResponseBody().close();
+                try (java.io.OutputStream os = exchange.getResponseBody()) {
+                    os.write(bytes);
+                }
             });
-            metricsServer.setExecutor(null);
+            metricsExecutor = Executors.newVirtualThreadPerTaskExecutor();
+            metricsServer.setExecutor(metricsExecutor);
             metricsServer.start();
             logger.info("Prometheus metrics endpoint started on http://localhost:{}/metrics", metricsPort);
             if (gui != null) {
@@ -319,13 +323,18 @@ public class EternityServer {
                 metricsServer.stop(1);
                 metricsServer = null;
             }
+            if (metricsExecutor != null) {
+                metricsExecutor.shutdownNow();
+                metricsExecutor = null;
+            }
             
             if (webSocketServer != null) {
                 try {
-                    webSocketServer.stop();
+                    webSocketServer.stop(1000);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
+                webSocketServer = null;
             }
 
             if (grpcServer != null) {
@@ -336,6 +345,15 @@ public class EternityServer {
                     }
                 } catch (InterruptedException e) {
                     grpcServer.shutdownNow();
+                }
+                grpcServer = null;
+            }
+
+            if (redisManager != null) {
+                try {
+                    redisManager.shutdown();
+                } catch (Exception e) {
+                    logger.debug("Error shutting down Redis manager: {}", e.getMessage());
                 }
             }
 
@@ -379,40 +397,76 @@ public class EternityServer {
     }
 
     public BoardPrimitive getMasterBoard() {
-        BoardPrimitive board = this.masterBoard;
-        if (board == null) return null;
-        synchronized (board) {
-            return board;
+        synchronized (boardLock) {
+            return masterBoard;
         }
     }
 
-    public synchronized void updateMasterBoard(BoardPrimitive resultBoard) {
+    public void updateMasterBoard(BoardPrimitive resultBoard) {
+        updateMasterBoard(resultBoard, "cluster");
+    }
+
+    public void updateMasterBoard(BoardPrimitive resultBoard, String sourceUser) {
         if (resultBoard == null) return;
-        if (masterBoard == null || resultBoard.computeScore() > masterBoard.computeScore()) {
-            masterBoard = resultBoard;
-            statistics.updateBestBoard(masterBoard);
-            statistics.incrementPiecesSolved(resultBoard.getPlacedCount());
+        if (!resultBoard.isValid()) {
+            logger.warn("Rejected invalid board submission from {}", sourceUser);
+            return;
+        }
+        BoardPrimitive checkpointToSave = null;
+        BoardPrimitive updatedBoard = null;
+        synchronized (boardLock) {
+            if (masterBoard != null
+                    && (resultBoard.getWidth() != masterBoard.getWidth()
+                        || resultBoard.getHeight() != masterBoard.getHeight())) {
+                logger.warn("Rejected mismatched board dimensions ({}x{} vs {}x{}) from {}",
+                        resultBoard.getWidth(), resultBoard.getHeight(),
+                        masterBoard.getWidth(), masterBoard.getHeight(), sourceUser);
+                return;
+            }
+            if (masterBoard == null || resultBoard.computeScore() > masterBoard.computeScore()) {
+                masterBoard = resultBoard;
+                updatedBoard = masterBoard;
+                checkpointToSave = masterBoard.copy();
+            }
+        }
+        if (updatedBoard != null) {
+            statistics.updateBestBoard(updatedBoard);
+            statistics.incrementPiecesSolved(updatedBoard.getPlacedCount());
             if (gui != null) {
-                String formatted = org.game.eternity2.util.BoardRenderer.formatScore(masterBoard.computeScore(), masterBoard.getWidth(), masterBoard.getHeight());
-                gui.log(timestamp() + " [NEW BEST] " + formatted);
-                gui.updateBestBoard(masterBoard);
+                String formatted = org.game.eternity2.util.BoardRenderer.formatScore(
+                        updatedBoard.computeScore(), updatedBoard.getWidth(), updatedBoard.getHeight());
+                gui.log(timestamp() + " [NEW BEST] " + formatted + " from " + sourceUser);
+                gui.updateBestBoard(updatedBoard);
             }
             broadcastPacket(new EternityPacket(
-                new EternityUser("SERVER", "SERVER"),
+                new EternityUser("SERVER", ""),
                 EternityPacket.Command.BEST_BOARD_UPDATE,
-                masterBoard
+                updatedBoard
             ));
-            final BoardPrimitive checkpointToSave = masterBoard.copy();
-            Thread.ofVirtual().start(() -> {
+            final BoardPrimitive toSave = checkpointToSave;
+            Thread.ofVirtual().start(() -> saveCheckpointAtomically(toSave));
+        }
+    }
+
+    private void saveCheckpointAtomically(BoardPrimitive checkpointToSave) {
+        synchronized (checkpointLock) {
+            try {
+                java.nio.file.Path dataDir = java.nio.file.Path.of("data");
+                java.nio.file.Files.createDirectories(dataDir);
+                java.nio.file.Path tmpFile = dataDir.resolve("master_board_checkpoint.json.tmp");
+                java.nio.file.Path targetFile = dataDir.resolve("master_board_checkpoint.json");
+                org.game.eternity2.io.PuzzleLoaderWriter.saveSolution(tmpFile, checkpointToSave);
                 try {
-                    java.io.File dataDir = new java.io.File("data");
-                    if (!dataDir.exists()) dataDir.mkdirs();
-                    org.game.eternity2.io.PuzzleLoaderWriter.saveSolution(
-                        java.nio.file.Path.of("data/master_board_checkpoint.json"), checkpointToSave);
-                } catch (IOException e) {
-                    logger.error("Failed to save checkpoint", e);
+                    java.nio.file.Files.move(tmpFile, targetFile,
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                    java.nio.file.Files.move(tmpFile, targetFile,
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                 }
-            });
+            } catch (IOException e) {
+                logger.error("Failed to save checkpoint", e);
+            }
         }
     }
 
@@ -436,11 +490,12 @@ public class EternityServer {
 
     /** Handles communication with a single client. */
     private class ClientHandler implements Runnable {
-        private Socket socket;
+        private final Socket socket;
         private ObjectOutputStream out;
         private ObjectInputStream in;
-        private boolean connected;
-        private String username;
+        private volatile boolean connected;
+        private final java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean(false);
+        private volatile String username;
 
         public ClientHandler(Socket socket) {
             this.socket = socket;
@@ -452,11 +507,31 @@ public class EternityServer {
         public void run() {
             try {
                 out = new ObjectOutputStream(socket.getOutputStream());
+                out.flush();
                 in = new ObjectInputStream(socket.getInputStream());
                 java.io.ObjectInputFilter filter = java.io.ObjectInputFilter.Config.createFilter(
-                    "org.game.eternity2.**;java.lang.*;java.util.*;[J;[I;[Ljava.lang.String;;!*"
+                    "maxdepth=12;maxrefs=2000;maxarray=4096;maxbytes=2097152;"
+                    + "org.game.eternity2.server.EternityPacket;"
+                    + "org.game.eternity2.server.EternityPacket$Command;"
+                    + "org.game.eternity2.server.EternityUser;"
+                    + "org.game.eternity2.server.Job;"
+                    + "org.game.eternity2.server.Job$Position;"
+                    + "org.game.eternity2.server.ServerStatus;"
+                    + "org.game.eternity2.model.BoardPrimitive;"
+                    + "java.time.Ser;java.time.Duration;"
+                    + "java.lang.String;java.lang.Double;java.lang.Integer;java.lang.Long;java.lang.Enum;java.lang.Number;"
+                    + "java.util.ArrayList;java.util.List;java.util.Collections$EmptyList;"
+                    + "[J;[I;[Ljava.lang.String;;!*"
                 );
                 in.setObjectInputFilter(filter);
+
+                synchronized (clients) {
+                    clients.add(this);
+                    if (gui != null) {
+                        gui.updateClientCount(clients.size());
+                    }
+                }
+
                 while (connected && isRunning) {
                     try {
                         Object obj = in.readObject();
@@ -479,73 +554,101 @@ public class EternityServer {
         }
 
         private void processPacket(EternityPacket packet) throws IOException {
+            if (packet == null || packet.getCommand() == null || packet.getUser() == null
+                    || packet.getUser().getLogin() == null) {
+                logger.warn("Dropped malformed packet from {}", socket.getInetAddress());
+                return;
+            }
+
             boolean isStat = (packet.getCommand() == EternityPacket.Command.STATISTICS_UPDATE);
             statistics.incrementPacketsReceived(isStat);
 
-            String packetIdShort = packet.getPacketId().substring(0, 8);
+            String rawPacketId = packet.getPacketId() != null ? packet.getPacketId() : "unknown";
+            String packetIdShort = rawPacketId.length() >= 8 ? rawPacketId.substring(0, 8) : rawPacketId;
+            String requestedLogin = packet.getUser().getLogin();
+
+            // Enforce authentication for all commands except LOGIN and REGISTER
+            if (username == null
+                    && packet.getCommand() != EternityPacket.Command.LOGIN
+                    && packet.getCommand() != EternityPacket.Command.REGISTER) {
+                logger.warn("Rejected unauthenticated {} from {}", packet.getCommand(), socket.getInetAddress());
+                sendPacket(new EternityPacket(new EternityUser("SERVER", ""),
+                        EternityPacket.Command.MESSAGE, "Authentication required"));
+                return;
+            }
+
+            String effectiveUser = (username != null) ? username : requestedLogin;
+            EternityUser safeUser = new EternityUser(effectiveUser, "");
 
             if (gui != null) {
                 gui.log(String.format("%s [%s] %s from %s",
-                        timestamp(), packetIdShort, packet.getCommand(), packet.getUser().getLogin()));
+                        timestamp(), packetIdShort, packet.getCommand(), effectiveUser));
             }
 
             switch (packet.getCommand()) {
                 case LOGIN:
-                    if (!userDatabase.authenticateUser(packet.getUser().getLogin(),
-                            packet.getUser().getPassword())) {
-                        if (userDatabase.registerUser(packet.getUser().getLogin(),
-                                packet.getUser().getPassword())) {
+                    String pwd = packet.getUser().getPassword();
+                    if (pwd == null || pwd.isEmpty()) {
+                        sendPacket(new EternityPacket(new EternityUser(requestedLogin, ""),
+                                EternityPacket.Command.MESSAGE, "Authentication failed"));
+                        break;
+                    }
+                    if (!userDatabase.authenticateUser(requestedLogin, pwd)) {
+                        if (userDatabase.registerUser(requestedLogin, pwd)) {
                             if (gui != null) {
-                                gui.log(timestamp() + " User auto-registered: " + packet.getUser().getLogin());
+                                gui.log(timestamp() + " User auto-registered: " + requestedLogin);
                             }
-                            username = packet.getUser().getLogin();
-                            sendPacket(new EternityPacket(packet.getUser(),
+                            username = requestedLogin;
+                            sendPacket(new EternityPacket(new EternityUser(username, ""),
                                     EternityPacket.Command.MESSAGE,
-                                    "Welcome (auto-registered) " + packet.getUser().getLogin()));
+                                    "Welcome (auto-registered) " + username));
                         } else {
-                            sendPacket(new EternityPacket(packet.getUser(),
+                            sendPacket(new EternityPacket(new EternityUser(requestedLogin, ""),
                                     EternityPacket.Command.MESSAGE, "Authentication failed"));
                         }
                     } else {
                         if (gui != null) {
-                            gui.log(timestamp() + " User logged in: " + packet.getUser().getLogin());
+                            gui.log(timestamp() + " User logged in: " + requestedLogin);
                         }
-                        username = packet.getUser().getLogin();
-                        sendPacket(new EternityPacket(packet.getUser(),
-                                EternityPacket.Command.MESSAGE, "Welcome " + packet.getUser().getLogin()));
+                        username = requestedLogin;
+                        sendPacket(new EternityPacket(new EternityUser(username, ""),
+                                EternityPacket.Command.MESSAGE, "Welcome " + username));
                     }
                     if (username != null && activePieces != null) {
-                        sendPacket(new EternityPacket(packet.getUser(), EternityPacket.Command.PUZZLE_DEFINITION, activePieces));
+                        sendPacket(new EternityPacket(new EternityUser(username, ""),
+                                EternityPacket.Command.PUZZLE_DEFINITION, activePieces));
                     }
                     break;
 
                 case REGISTER:
                     boolean registered = userDatabase.registerUser(
-                            packet.getUser().getLogin(), packet.getUser().getPassword());
+                            requestedLogin, packet.getUser().getPassword());
                     String regMsg = registered ? "Registration successful" : "User already exists";
-                    sendPacket(new EternityPacket(packet.getUser(),
+                    sendPacket(new EternityPacket(new EternityUser(requestedLogin, ""),
                             EternityPacket.Command.MESSAGE, regMsg));
                     break;
 
                 case CHANGE_PASSWORD:
-                    if (packet.getPayload() instanceof String) {
-                        String newPassword = (String) packet.getPayload();
+                    if (packet.getPayload() instanceof String newPassword) {
                         boolean changed = userDatabase.changePassword(
-                                packet.getUser().getLogin(),
+                                username,
                                 packet.getUser().getPassword(),
                                 newPassword);
                         String msg = changed ? "Password changed" : "Password change failed";
-                        sendPacket(new EternityPacket(packet.getUser(),
+                        sendPacket(new EternityPacket(safeUser,
                                 EternityPacket.Command.MESSAGE, msg));
                     }
                     break;
 
                 case DELETE_ACCOUNT:
                     boolean deleted = userDatabase.deleteUser(
-                            packet.getUser().getLogin(), packet.getUser().getPassword());
+                            username, packet.getUser().getPassword());
                     String delMsg = deleted ? "Account deleted" : "Account deletion failed";
-                    sendPacket(new EternityPacket(packet.getUser(),
+                    sendPacket(new EternityPacket(safeUser,
                             EternityPacket.Command.MESSAGE, delMsg));
+                    if (deleted) {
+                        username = null;
+                    }
                     break;
 
                 case RESULT_SUBMISSION:
@@ -553,61 +656,31 @@ public class EternityServer {
                 case JOB_REQUEST_NEW:
                     if (packet.getCommand() == EternityPacket.Command.RESULT_SUBMISSION) {
                         BoardPrimitive resultBoard = null;
-                        if (packet.getPayload() instanceof BoardPrimitive) {
-                            resultBoard = (BoardPrimitive) packet.getPayload();
+                        if (packet.getPayload() instanceof BoardPrimitive bp) {
+                            resultBoard = bp;
                         }
                         if (!"INTERMEDIATE".equals(packet.getStatus())) {
-                            jobManager.markClientJobCompleted(packet.getUser().getLogin(), resultBoard);
+                            jobManager.markClientJobCompleted(username, resultBoard);
                         }
                     }
 
-                    if (packet.getPayload() instanceof BoardPrimitive) {
-                        BoardPrimitive resultBoard = (BoardPrimitive) packet.getPayload();
-                        synchronized (masterBoard) {
-                            if (resultBoard.computeScore() > masterBoard.computeScore()) {
-                                masterBoard = resultBoard;
-                                statistics.updateBestBoard(masterBoard);
-                                statistics.incrementPiecesSolved(resultBoard.getPlacedCount());
-                                if (gui != null) {
-                                    String formatted = org.game.eternity2.util.BoardRenderer.formatScore(masterBoard.computeScore(), masterBoard.getWidth(), masterBoard.getHeight());
-                                    gui.log(timestamp() + " [NEW BEST] " + formatted + " from " + packet.getUser().getLogin());
-                                    gui.updateBestBoard(masterBoard);
-                                }
-                                // Broadcast new best board to all connected clients
-                                EternityServer.this.broadcastPacket(new EternityPacket(
-                                    new EternityUser("SERVER", "SERVER"),
-                                    EternityPacket.Command.BEST_BOARD_UPDATE,
-                                    masterBoard
-                                ));
-                                // Save checkpoint asynchronously
-                                final BoardPrimitive checkpointToSave = masterBoard.copy();
-                                Thread.ofVirtual().start(() -> {
-                                    try {
-                                        java.io.File dataDir = new java.io.File("data");
-                                        if (!dataDir.exists()) dataDir.mkdirs();
-                                        org.game.eternity2.io.PuzzleLoaderWriter.saveSolution(
-                                            java.nio.file.Path.of("data/master_board_checkpoint.json"), checkpointToSave);
-                                    } catch (IOException e) {
-                                        logger.error("Failed to save checkpoint", e);
-                                    }
-                                });
-                            }
-                        }
+                    if (packet.getPayload() instanceof BoardPrimitive resultBoard) {
+                        updateMasterBoard(resultBoard, username);
                     }
                     
                     // ONLY dispatch new job if it's a request, NOT on result submission
-                    // because the client will send a separate JOB_REQUEST_NEW after submission
                     if (packet.getCommand() != EternityPacket.Command.RESULT_SUBMISSION) {
-                        Job job = jobManager.getNextJob(packet.getUser().getLogin());
+                        Job job = jobManager.getNextJob(username);
                         if (job != null) {
-                            sendPacket(new EternityPacket(packet.getUser(), EternityPacket.Command.JOB_DISPATCH_NEW, job));
+                            sendPacket(new EternityPacket(safeUser, EternityPacket.Command.JOB_DISPATCH_NEW, job));
                         } else {
-                            sendPacket(new EternityPacket(packet.getUser(), EternityPacket.Command.MESSAGE, "No jobs available"));
+                            sendPacket(new EternityPacket(safeUser, EternityPacket.Command.MESSAGE, "No jobs available"));
                         }
                     }
                     break;
 
                 case SERVER_STATUS_REQUEST:
+                    BoardPrimitive currentMaster = getMasterBoard();
                     ServerStatus status = new ServerStatus(
                             true,
                             statistics.getActiveClients(),
@@ -616,24 +689,25 @@ public class EternityServer {
                             statistics.getUptimeMs(),
                             statistics.getAverageComputeTimePerClient(),
                             statistics.getPiecesPerSecond(),
-                            masterBoard != null ? masterBoard.computeScore() : 0,
+                            currentMaster != null ? currentMaster.computeScore() : 0,
                             statistics.getDataPacketsSent() + statistics.getStatPacketsSent(),
                             statistics.getDataPacketsReceived() + statistics.getStatPacketsReceived());
-                    sendPacket(new EternityPacket(packet.getUser(),
+                    sendPacket(new EternityPacket(safeUser,
                             EternityPacket.Command.SERVER_STATUS_RESPONSE, status));
                     break;
 
                 case MESSAGE:
                     if (gui != null) {
-                        gui.log(timestamp() + " Message from " + packet.getUser().getLogin()
+                        gui.log(timestamp() + " Message from " + username
                                 + ": " + packet.getPayload());
                     }
                     break;
 
                 case STATISTICS_UPDATE:
-                    if (packet.getPayload() instanceof Double) {
-                        double clientPps = (Double) packet.getPayload();
-                        clientThroughput.put(packet.getUser().getLogin(), clientPps);
+                    if (packet.getPayload() instanceof Double clientPps) {
+                        if (Double.isFinite(clientPps) && clientPps >= 0) {
+                            clientThroughput.put(username, clientPps);
+                        }
                     }
                     break;
 
@@ -645,6 +719,9 @@ public class EternityServer {
         }
 
         public void sendPacket(EternityPacket packet) throws IOException {
+            if (out == null) {
+                throw new IOException("Client output stream not initialized");
+            }
             boolean isStat = (packet.getCommand() == EternityPacket.Command.STATISTICS_UPDATE);
             statistics.incrementPacketsSent(isStat);
             synchronized (out) {
@@ -654,10 +731,15 @@ public class EternityServer {
         }
 
         public void close() {
+            if (!closed.compareAndSet(false, true)) {
+                return;
+            }
             connected = false;
             statistics.decrementActiveClients();
-            if (username != null) {
-                jobManager.markClientJobFailed(username);
+            String user = this.username;
+            if (user != null) {
+                clientThroughput.remove(user);
+                jobManager.markClientJobFailed(user);
             }
             try {
                 if (socket != null) {

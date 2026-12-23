@@ -56,11 +56,11 @@ Once drivers are set up, run the project:
 
 ```bash
 mvn clean package -DskipTests
-java --enable-preview -cp target/eternity-1.0-SNAPSHOT.jar org.game.eternity2.client.ClientApp
+MAVEN_OPTS="--enable-preview" mvn compile exec:java -Dexec.mainClass="org.game.eternity2.client.EternityClient"
 ```
 
 In the Client UI:
-1. Check the **Use GPU** option.
+1. Check the **GPU (TornadoVM)** option.
 2. Click **Connect** to dispatch search batches to the GPU compute grid.
 
 ---

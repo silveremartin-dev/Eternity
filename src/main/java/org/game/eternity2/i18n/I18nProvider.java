@@ -40,8 +40,8 @@ public class I18nProvider {
     private static I18nProvider instance;
     private static final String BUNDLE_BASE = "i18n.messages";
 
-    private Locale currentLocale;
-    private ResourceBundle bundle;
+    private volatile Locale currentLocale;
+    private volatile ResourceBundle bundle;
 
     private I18nProvider() {
         String lang = System.getenv().getOrDefault("ETERNITY_LANG", "en");
@@ -90,11 +90,11 @@ public class I18nProvider {
      * Get a localized message with parameters.
      */
     public String get(String key, Object... params) {
-        String pattern = get(key);
-        if (pattern.startsWith("!")) {
-            return pattern;
+        ResourceBundle current = this.bundle;
+        if (current == null || !current.containsKey(key)) {
+            return "!" + key + "!";
         }
-        return MessageFormat.format(pattern, params);
+        return MessageFormat.format(current.getString(key), params);
     }
 
     /**

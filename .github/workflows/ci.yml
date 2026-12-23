@@ -13,10 +13,10 @@ jobs:
         steps:
             - uses: actions/checkout@v4
 
-            - name: Set up JDK 21
+            - name: Set up JDK 25
               uses: actions/setup-java@v4
               with:
-                  java-version: "21"
+                  java-version: "25"
                   distribution: "temurin"
                   cache: maven
 
@@ -67,10 +67,10 @@ jobs:
         steps:
             - uses: actions/checkout@v4
 
-            - name: Set up JDK 21
+            - name: Set up JDK 25
               uses: actions/setup-java@v4
               with:
-                  java-version: "21"
+                  java-version: "25"
                   distribution: "temurin"
                   cache: maven
 
@@ -85,4 +85,4 @@ jobs:
               run: mvn clean package -DskipTests -Dflatc.executable=/usr/local/bin/flatc
 
             - name: Run Benchmark
-              run: java -cp target/eternity-1.0-SNAPSHOT.jar org.game.eternity2.server.benchmark.SimpleBenchmark
+              run: java --enable-preview -cp target/eternity-1.0-SNAPSHOT.jar org.game.eternity2.server.benchmark.SimpleBenchmark

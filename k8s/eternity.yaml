@@ -7,13 +7,21 @@ spec:
     app: eternity-server
   ports:
     - protocol: TCP
-      port: 8080
-      targetPort: 8080
-      name: http
+      port: 12345
+      targetPort: 12345
+      name: tcp-solver
     - protocol: TCP
-      port: 50051
-      targetPort: 50051
+      port: 12346
+      targetPort: 12346
+      name: websocket
+    - protocol: TCP
+      port: 12347
+      targetPort: 12347
       name: grpc
+    - protocol: TCP
+      port: 12348
+      targetPort: 12348
+      name: metrics
   type: LoadBalancer
 ---
 apiVersion: apps/v1
@@ -37,13 +45,31 @@ spec:
         image: eternity-server:latest
         imagePullPolicy: IfNotPresent
         ports:
-        - containerPort: 8080
-        - containerPort: 50051
+        - containerPort: 12345
+          name: tcp-solver
+        - containerPort: 12346
+          name: websocket
+        - containerPort: 12347
+          name: grpc
+        - containerPort: 12348
+          name: metrics
         env:
         - name: REDIS_HOST
           value: "redis-0.redis"
-        - name: SERVER_PORT
-          value: "8080"
+        - name: REDIS_PORT
+          value: "6379"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 12348
+          initialDelaySeconds: 15
+          periodSeconds: 20
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 12348
+          initialDelaySeconds: 10
+          periodSeconds: 10
         resources:
           requests:
             cpu: 500m

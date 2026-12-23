@@ -23,9 +23,11 @@
  */
 package org.game.eternity2.kernel;
 
+import uk.ac.manchester.tornado.api.annotations.Parallel;
+
 /**
  * Kernel for parallel candidate evaluation.
- * Designed to be compatible with TornadoVM for future GPU acceleration.
+ * Designed to be compatible with TornadoVM for GPU acceleration.
  * @author Silvere Martin-Michiellot
  * @author Antigravity
  * @since 1.0
@@ -42,7 +44,7 @@ public class EternityKernel {
      * @param results           Output array.
      */
     public static void checkCandidatesBitwise(int[] packedConstraints, int[] mask, int[] candidates, int[] results) {
-        for (int i = 0; i < results.length; i++) {
+        for (@Parallel int i = 0; i < results.length; i++) {
             results[i] = ((candidates[i] & mask[0]) == packedConstraints[0]) ? 1 : 0;
         }
     }

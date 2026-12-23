@@ -111,9 +111,14 @@ public class JwtProvider {
      */
     public Integer getUserId(String token) {
         Claims claims = validateToken(token);
-        if (claims == null)
+        if (claims == null || claims.getSubject() == null)
             return null;
-        return Integer.parseInt(claims.getSubject());
+        try {
+            return Integer.parseInt(claims.getSubject());
+        } catch (NumberFormatException e) {
+            LOGGER.debug("Non-numeric subject in JWT token: {}", claims.getSubject());
+            return null;
+        }
     }
 
     /**

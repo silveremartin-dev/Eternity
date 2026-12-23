@@ -1,13 +1,15 @@
 package org.game.eternity2.solver;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.game.eternity2.model.BoardPrimitive;
-import org.game.eternity2.model.PiecePrimitive;
 import org.game.eternity2.io.PuzzleLoaderWriter;
 
 /**
  * Hybrid solver that combines Backtracking and Stochastic Search.
  */
 public class HybridSolver implements EternitySolverInterface {
+    private static final Logger logger = LogManager.getLogger(HybridSolver.class);
 
     private long[] allPieces;
     private int currentWidth = 16;
@@ -16,6 +18,7 @@ public class HybridSolver implements EternitySolverInterface {
     private StochasticRefinement stochastic;
     private org.game.eternity2.client.ClientStatistics statistics;
     private long currentSeed = 42L;
+    private volatile long cumulativeBacktracks = 0L;
 
     public HybridSolver() {
         this.allPieces = PuzzleLoaderWriter.generateEternity2Pieces();
@@ -55,29 +58,42 @@ public class HybridSolver implements EternitySolverInterface {
         }
     }
 
+    public void cancel() {
+        if (backtracker != null) {
+            backtracker.stop();
+        }
+        if (stochastic != null) {
+            stochastic.stop();
+        }
+    }
+
     @Override
-    public BoardPrimitive computeTessellation(BoardPrimitive startingBoard) {
+    public synchronized BoardPrimitive computeTessellation(BoardPrimitive startingBoard) {
+        if (startingBoard == null) {
+            throw new IllegalArgumentException("startingBoard must not be null");
+        }
         int w = startingBoard.getWidth();
         int h = startingBoard.getHeight();
         if (w != currentWidth || h != currentHeight) {
-            System.out.println("Dimensions changed from " + currentWidth + "x" + currentHeight + " to " + w + "x" + h
-                    + ". Reinitializing solvers...");
+            logger.info("Dimensions changed from {}x{} to {}x{}. Reinitializing solvers...",
+                    currentWidth, currentHeight, w, h);
             reinitSolvers(allPieces, w, h);
         }
-        System.out.println("Starting Hybrid Solver Search...");
+        logger.debug("Starting Hybrid Solver Search ({}x{})...", w, h);
 
         // 1. Try backtracking
         backtracker.loadState(startingBoard);
         backtracker.solve();
+        cumulativeBacktracks += backtracker.getIterations();
 
         BoardPrimitive bestBacktrack = backtracker.getBestBoard();
         int backtrackingBest = backtracker.getBestScore();
-        System.out.println("Backtracking finished. Best score: " + backtrackingBest);
+        logger.debug("Backtracking finished. Best score: {}", backtrackingBest);
 
-        // 2. Stochastic refinement if board is not 100% solved
+        // 2. Stochastic refinement if board is not 100% solved and not interrupted
         int maxScore = (w - 1) * h + w * (h - 1) + 2 * w + 2 * h;
-        if (backtrackingBest < maxScore) {
-            System.out.println("Switching to Stochastic Refinement...");
+        if (backtrackingBest < maxScore && !Thread.currentThread().isInterrupted()) {
+            logger.debug("Switching to Stochastic Refinement...");
             stochastic.initializeFromBoard(bestBacktrack, allPieces);
             stochastic.refine(1000000);
 
@@ -91,6 +107,6 @@ public class HybridSolver implements EternitySolverInterface {
     }
 
     public long getTotalBacktracks() {
-        return backtracker != null ? backtracker.getIterations() : 0;
+        return cumulativeBacktracks;
     }
 }

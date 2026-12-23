@@ -51,7 +51,7 @@ Unlike puzzles with fast local constraint propagation (such as Sudoku), Eternity
    - Place pieces in spots with the fewest valid candidates.
    - `NeighborIndex` and `GlobalPruner` achieve $O(1)$ constraint evaluation.
    - Fixed clues locking (`isFixed[]`) ensures official hints are respected.
-2. **Monte Carlo Tree Search (`MCTSSolver`):**
+2. **Monte Carlo Tree Search (`MCTSSolver`, standalone strategy):**
    - Balances exploration and exploitation via UCT.
    - Stochastic rollout on remaining tile pools.
 3. **Hardware GPU Acceleration (`GPUEternitySolver` / TornadoVM):**

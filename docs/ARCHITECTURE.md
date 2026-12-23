@@ -68,13 +68,15 @@ graph TB
 
 ### 3.1 Zero-Allocation Domain Model (`org.game.eternity2.model`)
 - **`PiecePrimitive`:** 64-bit packed scalar (`long`) containing:
-  - `ID`: 16 bits (0 to 65,535)
-  - `Top Edge`: 8 bits (0 to 255)
-  - `Right Edge`: 8 bits (0 to 255)
-  - `Bottom Edge`: 8 bits (0 to 255)
-  - `Left Edge`: 8 bits (0 to 255)
-  - `Rotation`: 8 bits (0 to 3)
-- **`BoardPrimitive`:** Flat 1D `long[]` board representation allowing instant boundary constraint checking and mismatch calculations without allocating intermediate objects.
+  - `ID`: 10 bits (bits 0–9, values 0 to 1,023)
+  - `Top Edge`: 8 bits (bits 10–17, values 0 to 255)
+  - `Right Edge`: 8 bits (bits 18–25, values 0 to 255)
+  - `Bottom Edge`: 8 bits (bits 26–33, values 0 to 255)
+  - `Left Edge`: 8 bits (bits 34–41, values 0 to 255)
+  - `Rotation`: 2 bits (bits 42–43, values 0 to 3)
+  - `Piece Type`: 2 bits (bits 44–45: `0` = corner, `1` = edge, `2` = inner)
+  - `Placed Flag`: 1 bit (bit 46)
+- **`BoardPrimitive`:** Flat 1D `long[]` board representation with bounds-checked placement, instant boundary constraint evaluation, and edge-match scoring without intermediate object allocations.
 
 ### 3.2 Solving Strategies (`org.game.eternity2.solver`)
 1. **Iterative MCV Backtracking (`EternitySolverEngine`):**
@@ -90,15 +92,16 @@ graph TB
    - Simulated annealing escaping local maxima via 1-tile rotations and 2-tile swaps.
 
 ### 3.3 Zero-Copy Network & Distributed Queues (`org.game.eternity2.io`, `server.grpc`)
-- **gRPC + FlatBuffers:** High-throughput streaming of binary board states directly out of raw buffers without heap allocation.
-- **WebSocket Gateway:** Real-time push notifications of score improvements, active client counts, and live board tessellations.
-- **Redis Work Queue:** Asynchronous work distribution with Lettuce client.
+- **gRPC + FlatBuffers:** High-throughput binary serialization of board states (`FlatBuffersSerializer`) with strict dimension validation (`1..64`) and rotation preservation.
+- **WebSocket Gateway (`EternityWebSocketServer`):** Real-time telemetry (`SERVER_STATS`) for the Web Dashboard with Origin validation and JWT/credential authentication.
+- **Job Queues & Cache:** Thread-safe `InMemoryJobQueue` by default, with optional Redis (`RedisJobQueue` + `ConstraintCache`) via Lettuce async client and PostgreSQL schema migrations (`src/main/resources/db/migration/V1__init_schema.sql`) via HikariCP + Flyway.
 
 ### 3.4 Security & Hardening (`org.game.eternity2.server.security`)
-- **Anti-RCE Socket Filter:** `ObjectInputFilter` whitelist on native TCP sockets.
+- **Anti-RCE Socket Filter:** Strict `ObjectInputFilter` exact-class allowlist with `maxdepth`, `maxrefs`, `maxarray`, and `maxbytes` limits on TCP sockets, plus mandatory authentication before job/result commands and server-side board validation.
 - **BCrypt Password Hashing:** Salted hashing with `at.favre.lib:bcrypt`.
-- **JWT Authentication:** 256-bit HS256 tokens with in-memory secure random key fallback.
-- **Atomic File Persistence:** Crash-resilient file writes using temporary `.tmp` files and `StandardCopyOption.ATOMIC_MOVE`.
+- **JWT Authentication:** 256-bit HS256 tokens validated in `AuthInterceptor` (gRPC) and `EternityWebSocketServer` (WebSocket), with in-memory cryptographically random key fallback when `JWT_SECRET` is unset.
+- **Path Traversal & XSS Protection:** Canonical path confinement in `PuzzleLoaderWriter` and safe DOM text insertion in the Web Client.
+- **Atomic File Persistence:** Crash-resilient checkpoint and user database writes using temporary `.tmp` files and `StandardCopyOption.ATOMIC_MOVE`.
 
 ---
 

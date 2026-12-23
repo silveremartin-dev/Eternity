@@ -93,6 +93,9 @@ public class BoardPrimitive implements Serializable {
      * Place a piece at position.
      */
     public void placePiece(int x, int y, long piece) {
+        if (!isValid(x, y)) {
+            throw new IndexOutOfBoundsException("Board coordinates out of bounds: (" + x + ", " + y + ")");
+        }
         int idx = index(x, y);
         if (cells[idx] == 0 && piece != 0) {
             placedCount++;
@@ -295,7 +298,8 @@ public class BoardPrimitive implements Serializable {
                 // Check top/bottom match
                 if (y < height - 1) {
                     long below = getPiece(x, y + 1);
-                    if (below != 0 && PiecePrimitive.getBottom(piece) == PiecePrimitive.getTop(below)) {
+                    int bottomEdge = PiecePrimitive.getBottom(piece);
+                    if (below != 0 && bottomEdge != 0 && bottomEdge == PiecePrimitive.getTop(below)) {
                         score++;
                     }
                 } else {
@@ -307,7 +311,8 @@ public class BoardPrimitive implements Serializable {
                 // Check left/right match
                 if (x < width - 1) {
                     long right = getPiece(x + 1, y);
-                    if (right != 0 && PiecePrimitive.getRight(piece) == PiecePrimitive.getLeft(right)) {
+                    int rightEdge = PiecePrimitive.getRight(piece);
+                    if (right != 0 && rightEdge != 0 && rightEdge == PiecePrimitive.getLeft(right)) {
                         score++;
                     }
                 } else {

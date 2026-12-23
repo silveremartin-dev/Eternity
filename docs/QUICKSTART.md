@@ -28,12 +28,21 @@ mvn clean package -DskipTests
 
 1. **Start the Master Server:**
    ```bash
-   java --enable-preview -cp target/eternity-1.0-SNAPSHOT.jar org.game.eternity2.server.ServerApp
+   # Linux / macOS
+   MAVEN_OPTS="--enable-preview" mvn compile exec:java -Dexec.mainClass="org.game.eternity2.server.EternityServer"
+
+   # Windows (PowerShell)
+   $env:MAVEN_OPTS="--enable-preview"; mvn compile exec:java "-Dexec.mainClass=org.game.eternity2.server.EternityServer"
    ```
-2. In the Server UI, select a puzzle (e.g., `16x16_eternity2`) and click **Start Server**.
+   *(Or run `launch_system.bat` on Windows / `./launch_system.sh` on Linux/macOS to launch the server and clients together.)*
+2. In the Server UI, select a puzzle (e.g., `puzzle_16x16_empty_board`, `puzzle_4x4_empty_board`, or `puzzle_6x6_empty_board`) and click **Start Server**.
 3. **Start One or More Client Solvers:**
    ```bash
-   java --enable-preview -cp target/eternity-1.0-SNAPSHOT.jar org.game.eternity2.client.ClientApp
+   # Linux / macOS
+   MAVEN_OPTS="--enable-preview" mvn compile exec:java -Dexec.mainClass="org.game.eternity2.client.ClientApp"
+
+   # Windows (PowerShell)
+   $env:MAVEN_OPTS="--enable-preview"; mvn compile exec:java "-Dexec.mainClass=org.game.eternity2.client.EternityClient"
    ```
 4. Click **Connect** in the Client UI to begin distributed computation.
 
@@ -47,16 +56,16 @@ mvn clean package -DskipTests
    ```
 2. **Verify Redis is Running:**
    ```bash
-   docker exec -it eternity-redis-1 redis-cli PING
+   docker exec -it eternity-redis redis-cli PING
    # Output should be: PONG
    ```
 3. **Launch Server and Clients:**
    ```bash
    # Server
-   java --enable-preview -cp target/eternity-1.0-SNAPSHOT.jar org.game.eternity2.server.ServerApp
+   MAVEN_OPTS="--enable-preview" mvn compile exec:java -Dexec.mainClass="org.game.eternity2.server.EternityServer"
 
    # Client
-   java --enable-preview -cp target/eternity-1.0-SNAPSHOT.jar org.game.eternity2.client.ClientApp
+   MAVEN_OPTS="--enable-preview" mvn compile exec:java -Dexec.mainClass="org.game.eternity2.client.EternityClient"
    ```
 
 ---
@@ -95,11 +104,11 @@ curl http://localhost:12348/ready
 ### Test 2: Prometheus Metrics Scrape
 ```bash
 curl http://localhost:12348/metrics
-# Prometheus text format containing eternity_active_clients, eternity_best_score, etc.
+# Prometheus text format containing eternity_active_clients, eternity_jobs_completed_total, eternity_pieces_placed_total, etc.
 ```
 
 ### Test 3: Web Dashboard
-Open `src/main/web-client/index.html` in any modern web browser to monitor live telemetry, board rendering, and solving throughput.
+Open `src/main/web-client/index.html` in any modern web browser (or serve via `python -m http.server 8080 --directory src/main/web-client`) to connect over WebSocket (`ws://localhost:12346`) and monitor live telemetry, or test in standalone demo mode when the server is offline.
 
 ---
 
@@ -107,14 +116,17 @@ Open `src/main/web-client/index.html` in any modern web browser to monitor live 
 
 | Variable | Default Value | Description |
 | :--- | :--- | :--- |
-| `SERVER_PORT` | `12345` | Base TCP solver port |
 | `REDIS_HOST` | `localhost` | Redis server hostname |
 | `REDIS_PORT` | `6379` | Redis server port |
+| `DB_ENABLED` | `true` | Enable/disable PostgreSQL persistence |
 | `DB_URL` | `jdbc:postgresql://localhost:5432/eternity` | PostgreSQL JDBC connection URL |
 | `DB_USER` | `postgres` | Database username |
 | `DB_PASSWORD` | `postgres` | Database password |
-| `JWT_SECRET` | *(Random 256-bit)* | Secret key for signing JWT tokens |
-| `ETERNITY_LANG` | `en` | Default UI language (`en`, `fr`) |
+| `AUTH_ENABLED` | `true` | Enable/disable gRPC JWT authentication |
+| `JWT_SECRET` | *(Random 256-bit)* | Secret key for signing JWT tokens (min 32 bytes) |
+| `JWT_VALIDITY_HOURS` | `24` | JWT token validity duration in hours |
+| `WS_ALLOWED_ORIGINS` | *(localhost / file)* | Comma-separated allowed `Origin` headers for WebSocket |
+| `ETERNITY_LANG` | `en` | Default UI language (`en`, `fr`, `de`, `es`) |
 
 ---
 

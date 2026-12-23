@@ -42,6 +42,8 @@ import java.nio.ByteBuffer;
  */
 public class FlatBuffersSerializer {
 
+    private static final int MAX_BOARD_DIMENSION = 64;
+
     private FlatBuffersSerializer() {}
 
     /**
@@ -66,7 +68,7 @@ public class FlatBuffersSerializer {
                 (byte)  PiecePrimitive.getRight(piece),
                 (byte)  PiecePrimitive.getBottom(piece),
                 (byte)  PiecePrimitive.getLeft(piece),
-                (byte)  0  // rotation stored as 0 (canonical form)
+                (byte)  PiecePrimitive.getRotation(piece)
             );
         }
 
@@ -84,26 +86,39 @@ public class FlatBuffersSerializer {
      * Deserializes a FlatBuffers byte array back into a BoardPrimitive.
      */
     public static BoardPrimitive deserialize(byte[] data) {
+        if (data == null || data.length == 0) {
+            throw new IllegalArgumentException("FlatBuffers payload must not be empty");
+        }
         ByteBuffer buf = ByteBuffer.wrap(data);
         Board board = Board.getRootAsBoard(buf);
 
         int w = board.sizeX();
         int h = board.sizeY();
+        if (w <= 0 || h <= 0 || w > MAX_BOARD_DIMENSION || h > MAX_BOARD_DIMENSION) {
+            throw new IllegalArgumentException("Invalid board dimensions in FlatBuffers payload: " + w + "x" + h);
+        }
+        int totalCells = w * h;
+        int tilesLength = board.tilesLength();
+        if (tilesLength > totalCells) {
+            throw new IllegalArgumentException("Tile count (" + tilesLength + ") exceeds board capacity (" + totalCells + ")");
+        }
+
         BoardPrimitive result = new BoardPrimitive(w, h);
 
-        for (int i = 0; i < board.tilesLength(); i++) {
+        for (int i = 0; i < tilesLength; i++) {
             Tile tile = board.tiles(i);
             if (tile == null || tile.tileId() == 0) continue;
 
             int x = i % w;
             int y = i / w;
             long piece = PiecePrimitive.create(
-                tile.tileId(),
-                tile.top(),
-                tile.right(),
-                tile.bottom(),
-                tile.left()
+                tile.tileId() & 0xFFFF,
+                tile.top() & 0xFF,
+                tile.right() & 0xFF,
+                tile.bottom() & 0xFF,
+                tile.left() & 0xFF
             );
+            piece = PiecePrimitive.setRotation(piece, tile.rotation() & 0x3);
             result.placePiece(x, y, piece);
         }
 

@@ -63,9 +63,10 @@ public class ConfigDAO {
         try (Connection conn = dbManager.getConnection();
                 PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setString(1, key);
-            ResultSet rs = stmt.executeQuery();
-            if (rs.next()) {
-                return rs.getString("value");
+            try (ResultSet rs = stmt.executeQuery()) {
+                if (rs.next()) {
+                    return rs.getString("value");
+                }
             }
         } catch (SQLException e) {
             LOGGER.error("Failed to get config key: {}", key, e);

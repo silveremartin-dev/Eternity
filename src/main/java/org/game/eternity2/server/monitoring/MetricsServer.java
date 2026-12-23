@@ -30,6 +30,9 @@ import org.apache.logging.log4j.Logger;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Simple HTTP server that exposes Prometheus metrics on /metrics endpoint.
@@ -41,6 +44,7 @@ public class MetricsServer implements AutoCloseable {
 
     private static final Logger LOGGER = LogManager.getLogger(MetricsServer.class);
     private final HttpServer server;
+    private final ExecutorService executor;
     private final int port;
 
     public MetricsServer(int port) throws IOException {
@@ -49,35 +53,36 @@ public class MetricsServer implements AutoCloseable {
 
         // /metrics endpoint for Prometheus
         server.createContext("/metrics", exchange -> {
-            String response = MetricsProvider.getInstance().scrape();
-            exchange.getResponseHeaders().set("Content-Type", "text/plain; version=0.0.4");
-            exchange.sendResponseHeaders(200, response.getBytes().length);
+            byte[] bytes = MetricsProvider.getInstance().scrape().getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
+            exchange.sendResponseHeaders(200, bytes.length);
             try (OutputStream os = exchange.getResponseBody()) {
-                os.write(response.getBytes());
+                os.write(bytes);
             }
         });
 
         // /health endpoint for liveness probe
         server.createContext("/health", exchange -> {
-            String response = "{\"status\":\"UP\"}";
+            byte[] bytes = "{\"status\":\"UP\"}".getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
-            exchange.sendResponseHeaders(200, response.getBytes().length);
+            exchange.sendResponseHeaders(200, bytes.length);
             try (OutputStream os = exchange.getResponseBody()) {
-                os.write(response.getBytes());
+                os.write(bytes);
             }
         });
 
         // /ready endpoint for readiness probe
         server.createContext("/ready", exchange -> {
-            String response = "{\"status\":\"READY\"}";
+            byte[] bytes = "{\"status\":\"READY\"}".getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
-            exchange.sendResponseHeaders(200, response.getBytes().length);
+            exchange.sendResponseHeaders(200, bytes.length);
             try (OutputStream os = exchange.getResponseBody()) {
-                os.write(response.getBytes());
+                os.write(bytes);
             }
         });
 
-        server.setExecutor(null);
+        this.executor = Executors.newVirtualThreadPerTaskExecutor();
+        server.setExecutor(this.executor);
     }
 
     /**
@@ -94,6 +99,7 @@ public class MetricsServer implements AutoCloseable {
     @Override
     public void close() {
         server.stop(1);
+        executor.shutdownNow();
         LOGGER.info("Metrics server stopped");
     }
 }

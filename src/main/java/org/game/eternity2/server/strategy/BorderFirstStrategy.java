@@ -96,7 +96,7 @@ public class BorderFirstStrategy implements WorkStrategy {
 
         if (!found) {
             // All filled? Just one interior job
-            jobs.add(new Job("FINAL_" + UUID.randomUUID().toString().substring(0, 8), puzzle, interiorPositions, getName()));
+            jobs.add(new Job("FINAL_" + UUID.randomUUID().toString().substring(0, 8), puzzle.copy(), interiorPositions, getName()));
             return jobs;
         }
 
@@ -113,7 +113,7 @@ public class BorderFirstStrategy implements WorkStrategy {
                 Collections.rotate(interiorPositions, Math.max(1, interiorPositions.size() / jobCount));
             }
             
-            jobs.add(new Job(jobId, puzzle, jobPositions, getName()));
+            jobs.add(new Job(jobId, puzzle.copy(), jobPositions, getName()));
         }
 
         return jobs;

@@ -64,6 +64,10 @@ public class RedisJobQueue {
      * @return true if successful
      */
     public boolean enqueue(Job job) {
+        if (async == null) {
+            logger.warn("Redis unavailable; cannot enqueue job {}", job.getJobId());
+            return false;
+        }
         try {
             String jobJson = gson.toJson(job);
             Long result = async.lpush(QUEUE_KEY, jobJson).get(5, TimeUnit.SECONDS);
@@ -83,6 +87,9 @@ public class RedisJobQueue {
      * @return Next job or null if timeout
      */
     public Job dequeue(int timeoutSeconds) {
+        if (async == null) {
+            return null;
+        }
         try {
             var result = async.brpop(timeoutSeconds, QUEUE_KEY).get(timeoutSeconds + 2L, TimeUnit.SECONDS);
 
@@ -106,6 +113,9 @@ public class RedisJobQueue {
      * @return Number of pending jobs in queue
      */
     public long size() {
+        if (async == null) {
+            return 0;
+        }
         try {
             Long len = async.llen(QUEUE_KEY).get(2, TimeUnit.SECONDS);
             return len != null ? len : 0;
@@ -120,6 +130,9 @@ public class RedisJobQueue {
      * USE WITH CAUTION - this deletes all pending jobs!
      */
     public void clear() {
+        if (async == null) {
+            return;
+        }
         try {
             async.del(QUEUE_KEY).get(2, TimeUnit.SECONDS);
             logger.warn("Cleared job queue in Redis");

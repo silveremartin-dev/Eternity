@@ -9,6 +9,9 @@ class EternityApp {
         this.cells = [];
         this.isRunning = false;
         this.startTime = null;
+        this.ws = null;
+        this.wsPollTimer = null;
+        this.serverConnected = false;
         this.stats = {
             placedCount: 0,
             candidatesChecked: 0,
@@ -21,6 +24,7 @@ class EternityApp {
     init() {
         this.createBoard();
         this.bindEvents();
+        this.connectWebSocket();
         this.checkServerStatus();
         this.log('Application initialized');
     }
@@ -28,6 +32,8 @@ class EternityApp {
     createBoard() {
         const board = document.getElementById('board');
         board.innerHTML = '';
+        this.cells = [];
+        board.style.gridTemplateColumns = `repeat(${this.boardSize}, 1fr)`;
 
         for (let y = 0; y < this.boardSize; y++) {
             for (let x = 0; x < this.boardSize; x++) {
@@ -52,6 +58,7 @@ class EternityApp {
                 this.cells.push(cell);
             }
         }
+        this.updateStats();
     }
 
     bindEvents() {
@@ -64,6 +71,24 @@ class EternityApp {
         document.getElementById('startBtn').addEventListener('click', () => this.start());
         document.getElementById('pauseBtn').addEventListener('click', () => this.pause());
         document.getElementById('resetBtn').addEventListener('click', () => this.reset());
+
+        // Puzzle selection cards
+        document.querySelectorAll('.puzzle-card [data-size]').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const size = parseInt(e.currentTarget.dataset.size, 10);
+                if (size > 0 && size <= 32) {
+                    this.selectPuzzle(size, e.currentTarget.dataset.name || `${size}x${size}`);
+                }
+            });
+        });
+    }
+
+    selectPuzzle(size, name) {
+        this.boardSize = size;
+        this.reset();
+        this.createBoard();
+        this.switchView('solver');
+        this.log(`Selected puzzle: ${name} (${size}x${size})`);
     }
 
     switchView(viewName) {
@@ -78,31 +103,98 @@ class EternityApp {
         });
     }
 
-    async checkServerStatus() {
+    getServerHost() {
+        return (window.location.hostname && window.location.hostname.length > 0)
+            ? window.location.hostname
+            : 'localhost';
+    }
+
+    connectWebSocket() {
+        const host = this.getServerHost();
+        const wsUrl = `ws://${host}:12346`;
+        try {
+            const ws = new WebSocket(wsUrl);
+            this.ws = ws;
+            ws.onopen = () => {
+                this.serverConnected = true;
+                this.setConnectionStatus(true, 'Connected (WS)');
+                this.log(`WebSocket connected to ${wsUrl}`);
+                ws.send(JSON.stringify({ command: 'SERVER_STATS' }));
+                if (this.wsPollTimer) clearInterval(this.wsPollTimer);
+                this.wsPollTimer = setInterval(() => {
+                    if (ws.readyState === WebSocket.OPEN) {
+                        ws.send(JSON.stringify({ command: 'SERVER_STATS' }));
+                    }
+                }, 2000);
+            };
+            ws.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    if (data.command === 'SERVER_STATS') {
+                        this.applyServerStats(data);
+                    }
+                } catch (e) {
+                    // Ignore malformed payload
+                }
+            };
+            ws.onclose = () => {
+                this.serverConnected = false;
+                if (this.wsPollTimer) {
+                    clearInterval(this.wsPollTimer);
+                    this.wsPollTimer = null;
+                }
+                setTimeout(() => this.connectWebSocket(), 5000);
+            };
+            ws.onerror = () => {
+                // Handled by onclose / HTTP health fallback
+            };
+        } catch (e) {
+            // Fallback to HTTP health check
+        }
+    }
+
+    applyServerStats(data) {
+        if (typeof data.placedCount === 'number' && data.placedCount > 0 && !this.isRunning) {
+            this.stats.placedCount = data.placedCount;
+            this.stats.maxDepth = Math.max(this.stats.maxDepth, data.placedCount);
+        }
+        if (typeof data.piecesPerSecond === 'number') {
+            document.getElementById('pps').textContent = this.formatNumber(Math.round(data.piecesPerSecond));
+        }
+        if (typeof data.uptimeMs === 'number') {
+            document.getElementById('elapsed').textContent = this.formatTime(data.uptimeMs / 1000);
+        }
+        if (typeof data.bestScore === 'number' && typeof data.maxScore === 'number' && data.maxScore > 0) {
+            const pct = Math.round((data.bestScore / data.maxScore) * 100);
+            document.getElementById('progressFill').style.width = `${pct}%`;
+            document.getElementById('progressPercent').textContent = `${pct}% (${data.bestScore}/${data.maxScore})`;
+        }
+    }
+
+    setConnectionStatus(connected, label) {
         const statusDot = document.getElementById('serverStatus');
         const statusText = document.getElementById('serverStatusText');
+        statusDot.className = connected ? 'status-dot connected' : 'status-dot error';
+        statusText.textContent = label;
+    }
 
+    async checkServerStatus() {
+        if (this.serverConnected) return;
+        const host = this.getServerHost();
         try {
-            let response;
-            try {
-                response = await fetch('http://localhost:12348/health');
-            } catch (e) {
-                response = await fetch('http://localhost:9090/health');
-            }
+            const response = await fetch(`http://${host}:12348/health`);
             if (response && response.ok) {
-                statusDot.className = 'status-dot connected';
-                statusText.textContent = 'Connected';
-                this.log('Connected to server');
+                this.setConnectionStatus(true, 'Connected');
+                this.log('Connected to server health endpoint');
             } else {
                 throw new Error('Server error');
             }
         } catch (error) {
-            statusDot.className = 'status-dot error';
-            statusText.textContent = 'Disconnected';
-            this.log('Cannot connect to server - running in demo mode');
-
-            // Retry in 5 seconds
-            setTimeout(() => this.checkServerStatus(), 5000);
+            if (!this.serverConnected) {
+                this.setConnectionStatus(false, 'Disconnected (Demo)');
+                this.log('Cannot connect to server - running in demo mode');
+                setTimeout(() => this.checkServerStatus(), 5000);
+            }
         }
     }
 
@@ -147,12 +239,14 @@ class EternityApp {
 
     reset() {
         this.isRunning = false;
+        this.startTime = null;
         this.stats = { placedCount: 0, candidatesChecked: 0, maxDepth: 0 };
 
         this.cells.forEach(cell => {
             cell.classList.remove('filled');
         });
 
+        document.getElementById('progressEta').textContent = 'ETA: --';
         this.updateStats();
         this.log('Board reset');
     }
@@ -218,7 +312,13 @@ class EternityApp {
         const time = new Date().toLocaleTimeString();
         const entry = document.createElement('div');
         entry.className = 'log-entry';
-        entry.innerHTML = `<span class="time">[${time}]</span> ${message}`;
+
+        const timeSpan = document.createElement('span');
+        timeSpan.className = 'time';
+        timeSpan.textContent = `[${time}]`;
+
+        entry.appendChild(timeSpan);
+        entry.appendChild(document.createTextNode(' ' + String(message)));
         logEl.appendChild(entry);
         logEl.scrollTop = logEl.scrollHeight;
     }

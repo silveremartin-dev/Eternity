@@ -11,14 +11,15 @@ import java.util.List;
 public class NeighborIndex {
 
     // Eternity II has 23 colors + 1 border (0)
-    private static final int MAX_COLORS = 256; 
-    
+    private static final int MAX_COLORS = 256;
+    private static final long[] EMPTY_CANDIDATES = new long[0];
+
     // index[top][left] -> array of compatible pieces
     private final long[][][] index;
 
     public NeighborIndex(long[] allPieces) {
         this.index = new long[MAX_COLORS][MAX_COLORS][];
-        initialize(allPieces);
+        initialize(allPieces != null ? allPieces : EMPTY_CANDIDATES);
     }
 
     private void initialize(long[] allPieces) {
@@ -47,7 +48,7 @@ public class NeighborIndex {
                 if (tempIndex[t][l] != null) {
                     index[t][l] = tempIndex[t][l].stream().mapToLong(Long::longValue).toArray();
                 } else {
-                    index[t][l] = new long[0];
+                    index[t][l] = EMPTY_CANDIDATES;
                 }
             }
         }

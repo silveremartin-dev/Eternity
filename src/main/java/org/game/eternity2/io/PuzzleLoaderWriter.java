@@ -34,7 +34,20 @@ public class PuzzleLoaderWriter {
         }
     }
 
+    private static final java.util.regex.Pattern SAFE_PUZZLE_NAME = java.util.regex.Pattern.compile("^[a-zA-Z0-9._-]+$");
+
+    private static void validatePuzzleName(String puzzleName) {
+        if (puzzleName == null || puzzleName.isBlank()
+                || puzzleName.contains("..")
+                || !SAFE_PUZZLE_NAME.matcher(puzzleName).matches()) {
+            throw new IllegalArgumentException("Invalid puzzle name: " + puzzleName);
+        }
+    }
+
     private static InputStream getInputStream(String resourcePath) throws IOException {
+        if (resourcePath == null || resourcePath.contains("..") || resourcePath.contains("\\")) {
+            throw new IllegalArgumentException("Invalid resource path: " + resourcePath);
+        }
         InputStream is = PuzzleLoaderWriter.class.getResourceAsStream(resourcePath);
         if (is != null) {
             return is;
@@ -51,22 +64,18 @@ public class PuzzleLoaderWriter {
             return is;
         }
         
-        // Try direct file path
-        File file = new File(resourcePath);
-        if (file.exists() && file.isFile()) {
-            return new FileInputStream(file);
+        // Try file confined within src/main/resources
+        Path srcBase = Path.of("src/main/resources").toAbsolutePath().normalize();
+        Path srcCandidate = srcBase.resolve(pathNoSlash).normalize();
+        if (srcCandidate.startsWith(srcBase) && Files.isRegularFile(srcCandidate)) {
+            return Files.newInputStream(srcCandidate);
         }
         
-        // Try file in src/main/resources
-        File srcFile = new File("src/main/resources" + (resourcePath.startsWith("/") ? "" : "/") + resourcePath);
-        if (srcFile.exists() && srcFile.isFile()) {
-            return new FileInputStream(srcFile);
-        }
-        
-        // Try file in target/classes
-        File targetFile = new File("target/classes" + (resourcePath.startsWith("/") ? "" : "/") + resourcePath);
-        if (targetFile.exists() && targetFile.isFile()) {
-            return new FileInputStream(targetFile);
+        // Try file confined within target/classes
+        Path targetBase = Path.of("target/classes").toAbsolutePath().normalize();
+        Path targetCandidate = targetBase.resolve(pathNoSlash).normalize();
+        if (targetCandidate.startsWith(targetBase) && Files.isRegularFile(targetCandidate)) {
+            return Files.newInputStream(targetCandidate);
         }
         
         throw new FileNotFoundException("Resource or file not found: " + resourcePath);
@@ -130,6 +139,7 @@ public class PuzzleLoaderWriter {
     }
 
     public static UnifiedPuzzle loadFromSeparateFiles(String puzzleName) throws IOException {
+        validatePuzzleName(puzzleName);
         UnifiedPuzzle up = new UnifiedPuzzle();
         String base = "/puzzles/";
         
@@ -213,8 +223,9 @@ public class PuzzleLoaderWriter {
             throw new IllegalArgumentException("Puzzle name cannot be null");
         }
         
-        // Trim any whitespace
+        // Trim any whitespace and validate against path traversal
         puzzleName = puzzleName.trim();
+        validatePuzzleName(puzzleName);
         
         String baseName = puzzleName;
         if (puzzleName.startsWith("unified_")) {

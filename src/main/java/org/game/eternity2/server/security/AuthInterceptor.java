@@ -69,7 +69,7 @@ public class AuthInterceptor implements ServerInterceptor {
         }
 
         String fullMethodName = call.getMethodDescriptor().getFullMethodName();
-        if (fullMethodName != null && fullMethodName.toLowerCase().endsWith("login")) {
+        if (org.game.eternity2.grpc.EternityServiceGrpc.getLoginMethod().getFullMethodName().equals(fullMethodName)) {
             return next.startCall(call, headers);
         }
 
@@ -82,16 +82,25 @@ public class AuthInterceptor implements ServerInterceptor {
         }
 
         String token = authHeader.substring(7);
-        Integer userId = jwtProvider.getUserId(token);
+        io.jsonwebtoken.Claims claims = jwtProvider.validateToken(token);
 
-        if (userId == null) {
+        if (claims == null) {
             call.close(Status.UNAUTHENTICATED.withDescription("Invalid or expired token"), headers);
             return new ServerCall.Listener<>() {
             };
         }
 
-        String username = jwtProvider.getUsername(token);
-        String role = jwtProvider.getRole(token);
+        Integer userId;
+        try {
+            userId = Integer.parseInt(claims.getSubject());
+        } catch (NumberFormatException e) {
+            call.close(Status.UNAUTHENTICATED.withDescription("Invalid token subject"), headers);
+            return new ServerCall.Listener<>() {
+            };
+        }
+
+        String username = claims.get("username", String.class);
+        String role = claims.get("role", String.class);
 
         Context context = Context.current()
                 .withValue(USER_ID_KEY, userId)

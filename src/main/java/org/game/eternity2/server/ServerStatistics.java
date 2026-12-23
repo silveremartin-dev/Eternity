@@ -44,7 +44,7 @@ public class ServerStatistics {
     private final AtomicLong totalComputeTimeMs = new AtomicLong(0);
     private final AtomicLong piecesSolved = new AtomicLong(0);
     private final AtomicLong currentPiecesPerSecond = new AtomicLong(0);
-    private org.game.eternity2.model.BoardPrimitive bestBoard;
+    private volatile org.game.eternity2.model.BoardPrimitive bestBoard;
     private final long startTime;
 
     /**

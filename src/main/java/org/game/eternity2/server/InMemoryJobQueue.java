@@ -54,13 +54,13 @@ public class InMemoryJobQueue implements JobQueue {
     }
 
     @Override
-    public void clear() {
+    public synchronized void clear() {
         queue.clear();
         size.set(0);
     }
 
     @Override
     public int size() {
-        return size.get();
+        return queue.size();
     }
 }

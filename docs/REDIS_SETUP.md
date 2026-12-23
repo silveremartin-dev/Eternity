@@ -38,12 +38,13 @@ docker-compose down
 The system connects via Lettuce asynchronous client (`io.lettuce:lettuce-core`):
 
 ### 1. Distributed Job Queue (`eternity:jobs:pending`)
+- Implemented in `org.game.eternity2.server.redis.RedisJobQueue` (optional alternative to the default `InMemoryJobQueue` via `JobManagerFactory`).
 - **Enqueue (Master Node):** `LPUSH eternity:jobs:pending <job_json>`
 - **Dequeue (Worker Node):** `BRPOP eternity:jobs:pending <timeout>` (Atomic FIFO work stealing)
 - **Size:** `LLEN eternity:jobs:pending`
 
 ### 2. Constraint Cache (`ConstraintCache`)
-- Caches partial candidate evaluations to avoid duplicate branch exploration across workers.
+- Automatically initialized by `EternityServer` when Redis is reachable; caches partial candidate evaluations to avoid duplicate branch exploration across workers.
 
 ---
 
@@ -51,7 +52,7 @@ The system connects via Lettuce asynchronous client (`io.lettuce:lettuce-core`):
 
 ```bash
 # Connect to Redis CLI
-docker exec -it eternity-redis-1 redis-cli
+docker exec -it eternity-redis redis-cli
 
 # Check queue size
 LLEN eternity:jobs:pending

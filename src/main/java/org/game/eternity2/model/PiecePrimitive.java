@@ -27,14 +27,14 @@ package org.game.eternity2.model;
  * Optimized piece representation using primitives.
  * 
  * A piece is encoded as a single long (64 bits):
- * - Bits 0-7: Piece ID (0-255)
- * - Bits 8-15: Top edge pattern (0-255)
- * - Bits 16-23: Right edge pattern (0-255)
- * - Bits 24-31: Bottom edge pattern (0-255)
- * - Bits 32-39: Left edge pattern (0-255)
- * - Bits 40-41: Rotation (0-3)
- * - Bits 42-43: Piece type (0=corner, 1=edge, 2=inner)
- * - Bit 44: Placed flag
+ * - Bits 0-9: Piece ID (0-1023)
+ * - Bits 10-17: Top edge pattern (0-255)
+ * - Bits 18-25: Right edge pattern (0-255)
+ * - Bits 26-33: Bottom edge pattern (0-255)
+ * - Bits 34-41: Left edge pattern (0-255)
+ * - Bits 42-43: Rotation (0-3)
+ * - Bits 44-45: Piece type (0=corner, 1=edge, 2=inner)
+ * - Bit 46: Placed flag
  * 
  * Edge pattern 0 = Border (grey edge).
   * @author Silvere Martin-Michiellot
@@ -186,7 +186,8 @@ public class PiecePrimitive {
 
     /**
      * Check if piece matches constraints at a position.
-     * Constraint value 0 means wildcard (match anything except 0 for non-border).
+     * Constraint value 0 means wildcard (match any edge).
+     * Positive constraint means must match exact pattern.
      * Negative constraint means must be border (edge 0).
      */
     public static boolean matches(long piece, int topConstraint, int rightConstraint,

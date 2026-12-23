@@ -67,6 +67,7 @@ public class ClientApp extends Application implements ClientUI {
     private double zoomFactor = 1.0;
     private ClientStatistics statistics;
     private int lastRenderedScore = -1;
+    private java.util.concurrent.ScheduledExecutorService statsScheduler;
 
     @Override
     public void start(Stage primaryStage) {
@@ -233,6 +234,10 @@ public class ClientApp extends Application implements ClientUI {
 
     @Override
     public void stop() throws Exception {
+        if (statsScheduler != null) {
+            statsScheduler.shutdownNow();
+            statsScheduler = null;
+        }
         if (client != null && client.isConnected()) {
             client.disconnect();
         }
@@ -245,14 +250,14 @@ public class ClientApp extends Application implements ClientUI {
     }
 
     private void startStatsPoller() {
-        java.util.concurrent.ScheduledExecutorService scheduler = java.util.concurrent.Executors
+        statsScheduler = java.util.concurrent.Executors
                 .newSingleThreadScheduledExecutor(r -> {
                     Thread t = new Thread(r);
                     t.setDaemon(true);
                     return t;
                 });
 
-        scheduler.scheduleAtFixedRate(() -> {
+        statsScheduler.scheduleAtFixedRate(() -> {
             if (client != null && client.isConnected()) {
                 Platform.runLater(() -> {
                     ClientStatistics stats = client.getStatistics();

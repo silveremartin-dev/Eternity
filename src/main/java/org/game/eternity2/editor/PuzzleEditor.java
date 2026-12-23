@@ -54,6 +54,9 @@ public class PuzzleEditor extends Application {
     private long[] pieces;
     private BoardPrimitive board;
     private int selectedPieceIndex = -1;
+    private Label sizeLabel;
+    private Label piecesLabel;
+    private Label placedLabel;
 
     // Edge colors (22 patterns + border)
     private static final Color[] EDGE_COLORS = new Color[23];
@@ -342,6 +345,7 @@ public class PuzzleEditor extends Application {
         for (long p : pieces) {
             pieceListView.getItems().add(p);
         }
+        updateStatusBar();
     }
 
     private HBox createStatusBar() {
@@ -349,23 +353,38 @@ public class PuzzleEditor extends Application {
         statusBar.setPadding(new Insets(5, 10, 5, 10));
         statusBar.setStyle("-fx-background-color: #0f0f1a;");
 
-        Label sizeLabel = new Label("Size: " + boardWidth + "x" + boardHeight);
+        sizeLabel = new Label("Size: " + boardWidth + "x" + boardHeight);
         sizeLabel.setStyle("-fx-text-fill: #94a3b8;");
 
-        Label piecesLabel = new Label("Pieces: 0");
+        piecesLabel = new Label("Pieces: 0");
         piecesLabel.setStyle("-fx-text-fill: #94a3b8;");
 
-        Label placedLabel = new Label("Placed: 0");
+        placedLabel = new Label("Placed: 0");
         placedLabel.setStyle("-fx-text-fill: #94a3b8;");
 
         statusBar.getChildren().addAll(sizeLabel, piecesLabel, placedLabel);
         return statusBar;
     }
 
+    private void updateStatusBar() {
+        if (sizeLabel != null) {
+            sizeLabel.setText("Size: " + boardWidth + "x" + boardHeight);
+        }
+        if (piecesLabel != null) {
+            piecesLabel.setText("Pieces: " + (pieces != null ? pieces.length : 0));
+        }
+        if (placedLabel != null && board != null) {
+            placedLabel.setText("Placed: " + board.getPlacedCount());
+        }
+    }
+
     private void initializeBoard() {
         board = new BoardPrimitive(boardWidth, boardHeight);
-        pieces = new long[0];
+        if (pieces == null) {
+            pieces = new long[0];
+        }
         updateBoardView();
+        updateStatusBar();
     }
 
     private void updateBoardView() {
@@ -518,10 +537,18 @@ public class PuzzleEditor extends Application {
 
         dialog.setResultConverter(btn -> {
             if (btn == ButtonType.OK) {
-                return new int[] {
-                        Integer.parseInt(widthField.getText()),
-                        Integer.parseInt(heightField.getText())
-                };
+                try {
+                    int w = Integer.parseInt(widthField.getText().trim());
+                    int h = Integer.parseInt(heightField.getText().trim());
+                    if (w < 2 || w > 32 || h < 2 || h > 32) {
+                        showAlert("Invalid Dimensions", "Width and height must be between 2 and 32.");
+                        return null;
+                    }
+                    return new int[] { w, h };
+                } catch (NumberFormatException ex) {
+                    showAlert("Invalid Input", "Please enter valid integers for width and height.");
+                    return null;
+                }
             }
             return null;
         });
@@ -529,7 +556,9 @@ public class PuzzleEditor extends Application {
         dialog.showAndWait().ifPresent(dims -> {
             boardWidth = dims[0];
             boardHeight = dims[1];
+            pieces = new long[0];
             initializeBoard();
+            updatePieceList();
         });
     }
 
@@ -608,14 +637,14 @@ public class PuzzleEditor extends Application {
 
     private void loadEternity2Pieces() {
         try {
-            pieces = PuzzleLoaderWriter.generateEternity2Pieces();
             boardWidth = 16;
             boardHeight = 16;
+            pieces = PuzzleLoaderWriter.generateEternity2Pieces();
             initializeBoard();
             updatePieceList();
-            showAlert("Eternity II", "Loaded 256 official Eternity II pieces");
+            showAlert("Eternity II", "Loaded " + pieces.length + " official Eternity II pieces");
         } catch (Exception e) {
-            showAlert("Error", "Failed to load Eternity II pieces");
+            showAlert("Error", "Failed to load Eternity II pieces: " + e.getMessage());
         }
     }
 
@@ -635,11 +664,12 @@ public class PuzzleEditor extends Application {
     }
 
     private void generateRandomPuzzle() {
-        pieces = PuzzleLoaderWriter.generateEternity2Pieces();
         boardWidth = 16;
         boardHeight = 16;
+        pieces = PuzzleLoaderWriter.generateEternity2Pieces();
         initializeBoard();
-        showAlert("Generate", "Generated " + pieces.length + " random pieces for 16x16 board");
+        updatePieceList();
+        showAlert("Generate", "Generated " + pieces.length + " pieces for 16x16 board");
     }
 
     private void validatePuzzle() {

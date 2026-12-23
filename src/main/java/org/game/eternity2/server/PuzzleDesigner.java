@@ -97,12 +97,13 @@ public class PuzzleDesigner extends Stage {
         javafx.application.Platform.runLater(() -> {
             statusMessage.setText(msg);
             statusMessage.setStyle("-fx-font-weight: bold; -fx-text-fill: " + (isError ? "#d32f2f" : "#388e3c") + ";");
-            new Thread(() -> {
-                try { Thread.sleep(4000); } catch(Exception e){}
-                javafx.application.Platform.runLater(() -> {
-                    if (statusMessage.getText().equals(msg)) statusMessage.setText("");
-                });
-            }).start();
+            javafx.animation.PauseTransition pause = new javafx.animation.PauseTransition(javafx.util.Duration.seconds(4));
+            pause.setOnFinished(e -> {
+                if (msg.equals(statusMessage.getText())) {
+                    statusMessage.setText("");
+                }
+            });
+            pause.play();
         });
     }
 

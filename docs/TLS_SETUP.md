@@ -4,7 +4,7 @@
 
 ## Overview
 
-This guide explains how to enable TLS/SSL for secure communication in the Eternity II server.
+This reference guide explains how to configure TLS/SSL for secure production deployments of the Eternity II server (either via Kubernetes Ingress / reverse-proxy TLS termination, or by wiring `GrpcSslContexts` directly into `EternityServer`). Note that TLS is not enabled by default for local development; gRPC runs on port `12347` by default.
 
 ## Generate Self-Signed Certificate (Development)
 
@@ -59,9 +59,9 @@ SslContext sslContext = GrpcSslContexts.forServer(
     new File(System.getenv("GRPC_PRIVATE_KEY"))
 ).build();
 
-Server server = NettyServerBuilder.forPort(9090)
+Server server = NettyServerBuilder.forPort(12347)
     .sslContext(sslContext)
-    .addService(new EternityServiceImpl())
+    .addService(new EternityServiceImpl(this))
     .build();
 ```
 
@@ -159,7 +159,7 @@ spec:
           service:
             name: eternity-server
             port:
-              number: 9090
+              number: 12347
 ```
 
 ## Verify TLS
@@ -167,8 +167,8 @@ spec:
 ```bash
 # Test gRPC with TLS
 grpcurl -cert client.crt -key client.key \
-  eternity.example.com:9090 list
+  eternity.example.com:12347 list
 
 # Check certificate
-openssl s_client -connect eternity.example.com:9090 -showcerts
+openssl s_client -connect eternity.example.com:12347 -showcerts
 ```

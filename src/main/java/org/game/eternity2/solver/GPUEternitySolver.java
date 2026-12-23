@@ -43,6 +43,7 @@ public class GPUEternitySolver implements EternitySolverInterface {
 
     private final TornadoEternityDriver driver;
     private final int[] piecesPool;
+    private int activePoolSize;
 
     public GPUEternitySolver(int maxPieces) {
         this.piecesPool = new int[maxPieces * 4];
@@ -53,6 +54,7 @@ public class GPUEternitySolver implements EternitySolverInterface {
     private void initializePool() {
         long[] library = PuzzleLoaderWriter.generateEternity2Pieces();
         int max = Math.min(library.length, piecesPool.length / 4);
+        this.activePoolSize = max * 4;
         for (int i = 0; i < max; i++) {
             long tile = library[i];
             for (int r = 0; r < 4; r++) {
@@ -73,13 +75,18 @@ public class GPUEternitySolver implements EternitySolverInterface {
 
     /**
      * Checks multiple candidates in parallel on the GPU using the resident pool.
+     * Constraints follow BoardPrimitive.getConstraints() semantics:
+     *   -1 = must be border (edge 0), 0 = wildcard, >0 = must match exact pattern.
      */
     public List<Integer> findMatchingCandidates(int[] constraints, List<Long> availableCandidates) {
         int packedTarget = 0;
         int activeMask = 0;
 
         for (int i = 0; i < 4; i++) {
-            if (constraints[i] != -1) {
+            if (constraints[i] < 0) {
+                // Must be border (0)
+                activeMask |= 0xFF << (8 * (3 - i));
+            } else if (constraints[i] > 0) {
                 packedTarget |= (constraints[i] & 0xFF) << (8 * (3 - i));
                 activeMask |= 0xFF << (8 * (3 - i));
             }
@@ -89,11 +96,9 @@ public class GPUEternitySolver implements EternitySolverInterface {
         driver.solve(packedTarget, activeMask, results);
 
         List<Integer> matches = new ArrayList<>();
-        // Filter by available candidates if needed (on CPU)
-        // For simplicity, we return all matching rotations from the pool
-        for (int i = 0; i < results.length; i++) {
+        for (int i = 0; i < activePoolSize; i++) {
             if (results[i] == 1) {
-                matches.add(i); 
+                matches.add(i);
             }
         }
         return matches;

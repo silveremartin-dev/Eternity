@@ -51,9 +51,15 @@ public class JsonUserDatabase {
     private static final String DATABASE_FILE = "users.json";
     private static final Gson gson = new GsonBuilder().setPrettyPrinting().create();
 
+    private final Path databasePath;
     private Map<String, UserData> users;
 
     public JsonUserDatabase() {
+        this(Paths.get(DATABASE_FILE));
+    }
+
+    public JsonUserDatabase(Path databasePath) {
+        this.databasePath = databasePath;
         this.users = new HashMap<>();
         load();
     }
@@ -164,7 +170,7 @@ public class JsonUserDatabase {
     }
 
     private void load() {
-        Path dbPath = Paths.get(DATABASE_FILE);
+        Path dbPath = this.databasePath;
         if (!Files.exists(dbPath)) {
             logger.info("User database not found, creating new one");
             return;
@@ -189,8 +195,8 @@ public class JsonUserDatabase {
             data.version = "2.0";
 
             String json = gson.toJson(data);
-            Path targetPath = Paths.get(DATABASE_FILE);
-            Path tmpPath = Paths.get(DATABASE_FILE + ".tmp");
+            Path targetPath = this.databasePath;
+            Path tmpPath = targetPath.resolveSibling(targetPath.getFileName().toString() + ".tmp");
             Files.writeString(tmpPath, json);
             try {
                 Files.move(tmpPath, targetPath, java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);

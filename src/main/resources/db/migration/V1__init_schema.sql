@@ -1,0 +1,26 @@
+-- Initial PostgreSQL schema for Eternity II Distributed Engine
+CREATE TABLE IF NOT EXISTS config (
+    key VARCHAR(255) PRIMARY KEY,
+    value TEXT NOT NULL,
+    description TEXT,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS users (
+    id SERIAL PRIMARY KEY,
+    username VARCHAR(128) NOT NULL UNIQUE,
+    password_hash VARCHAR(255) NOT NULL,
+    role VARCHAR(32) NOT NULL DEFAULT 'USER',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    last_login TIMESTAMP WITH TIME ZONE
+);
+
+CREATE TABLE IF NOT EXISTS solutions (
+    id SERIAL PRIMARY KEY,
+    puzzle_name VARCHAR(128) NOT NULL,
+    score INTEGER NOT NULL,
+    placed_count INTEGER NOT NULL,
+    submitted_by VARCHAR(128),
+    board_json TEXT NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);

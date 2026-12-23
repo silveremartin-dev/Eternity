@@ -28,11 +28,11 @@ To execute the JMH benchmark suite:
 
 ```bash
 mvn clean package -DskipTests
-mvn exec:java -Dexec.mainClass="org.game.eternity2.server.benchmark.KernelBenchmark"
+MAVEN_OPTS="--enable-preview" mvn exec:java -Dexec.mainClass="org.game.eternity2.server.benchmark.KernelBenchmark"
 ```
 
 ### Benchmarks Included:
-- `KernelBenchmark`: Measures raw candidate verification throughput via `EternityKernel.checkCandidates()` across multiple warmup iterations and forks.
+- `KernelBenchmark`: Measures raw candidate verification throughput via `org.game.eternity2.kernel.EternityKernel.checkCandidates()` across multiple warmup iterations and forks.
 
 ---
 

@@ -1,7 +1,10 @@
 package org.game.eternity2.solver;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.game.eternity2.model.BoardPrimitive;
 import org.game.eternity2.model.PiecePrimitive;
+import java.util.Arrays;
 import java.util.Random;
 
 /**
@@ -9,6 +12,7 @@ import java.util.Random;
  * Combines iterative backtracking with stochastic restarts and MCV heuristic.
  */
 public class EternitySolverEngine {
+    private static final Logger logger = LogManager.getLogger(EternitySolverEngine.class);
 
     private final NeighborIndex neighborIndex;
     private final GlobalPruner pruner;
@@ -24,11 +28,14 @@ public class EternitySolverEngine {
     private int[] iterDesde;
     private long[][] candidateList;
 
-    private int bestScore = 0;
+    private volatile int bestScore = 0;
     private int bestPlacedCount = 0;
+    private int initialPlacedCount = 0;
     private int initialCursor = 0;
     private long[] bestBoard;
-    private long iterations = 0;
+    private final Object bestBoardLock = new Object();
+    private volatile long iterations = 0;
+    private volatile boolean stopRequested = false;
     private org.game.eternity2.client.ClientStatistics statistics;
 
     public EternitySolverEngine(long[] allPieces, int width, int height) {
@@ -59,6 +66,14 @@ public class EternitySolverEngine {
         this.statistics = stats;
     }
 
+    public void stop() {
+        this.stopRequested = true;
+    }
+
+    public void resetStop() {
+        this.stopRequested = false;
+    }
+
     private void ensurePieceUsedCapacity(int id) {
         if (id >= pieceUsed.length) {
             boolean[] newArray = new boolean[id + 100];
@@ -71,6 +86,13 @@ public class EternitySolverEngine {
      * Load a partial board state to start solving from.
      */
     public void loadState(BoardPrimitive startingBoard) {
+        Arrays.fill(pieceUsed, false);
+        Arrays.fill(candidateList, null);
+        Arrays.fill(iterDesde, 0);
+        pruner.reset();
+        stopRequested = false;
+
+        int count = 0;
         for (int i = 0; i < totalCells; i++) {
             long piece = startingBoard.getPiece(i % width, i / width);
             board[i] = piece;
@@ -80,6 +102,7 @@ public class EternitySolverEngine {
                 ensurePieceUsedCapacity(id);
                 pieceUsed[id] = true;
                 pruner.onPiecePlaced(piece);
+                count++;
             }
         }
         iterations = 0;
@@ -92,14 +115,11 @@ public class EternitySolverEngine {
             }
         }
         this.initialCursor = (firstEmpty == -1) ? totalCells : firstEmpty;
-
-        int count = 0;
-        for (long p : board) {
-            if (p != 0)
-                count++;
-        }
+        this.initialPlacedCount = count;
         this.bestPlacedCount = count;
-        System.arraycopy(board, 0, bestBoard, 0, totalCells);
+        synchronized (bestBoardLock) {
+            System.arraycopy(board, 0, bestBoard, 0, totalCells);
+        }
         this.bestScore = startingBoard.computeScore();
     }
 
@@ -109,23 +129,42 @@ public class EternitySolverEngine {
      * restarts.
      */
     public void solve() {
-        solve(false);
+        solve(false, Long.MAX_VALUE);
+    }
+
+    public void solve(long maxIterations) {
+        solve(false, maxIterations);
     }
 
     public void solveStochastic(int maxRestarts) {
-        for (int i = 0; i < maxRestarts; i++) {
-            solve(true);
-            System.out.println("Restart " + i + ", Best Score: " + bestScore);
+        for (int i = 0; i < maxRestarts && !stopRequested && !Thread.currentThread().isInterrupted(); i++) {
+            solve(true, 500_000L);
+            logger.debug("Restart {}, Best Score: {}", i, bestScore);
+            if (bestPlacedCount == totalCells) {
+                break;
+            }
         }
     }
 
-    private void solve(boolean stochastic) {
+    private void solve(boolean stochastic, long maxIterations) {
         int cursor = initialCursor;
+        int currentPlacedCount = initialPlacedCount;
+        long localIterations = 0;
+        long placedBatch = 0;
 
-        while (cursor < totalCells) {
-            iterations++;
-            if (statistics != null && iterations % 10000 == 0) {
+        while (cursor < totalCells && localIterations < maxIterations) {
+            localIterations++;
+            if ((localIterations & 4095) == 0) {
+                if (stopRequested || Thread.currentThread().isInterrupted()) {
+                    break;
+                }
+            }
+            if (statistics != null && localIterations % 10000 == 0) {
                 statistics.addBacktracks(10000);
+                if (placedBatch > 0) {
+                    statistics.incrementPiecesPlaced(placedBatch);
+                    placedBatch = 0;
+                }
             }
 
             if (isFixed[cursor]) {
@@ -137,11 +176,11 @@ public class EternitySolverEngine {
             int x = cursor % width;
             int y = cursor / width;
 
-            // 2. Get candidates if not already fetched
+            // 2. Get candidates if not already fetched (zero heap allocation for constraints)
             if (candidateList[cursor] == null) {
-                int[] constraints = getBoardConstraints(x, y);
-                // NeighborIndex only takes Top and Left for row-scan efficiency
-                candidateList[cursor] = neighborIndex.getCandidates(constraints[0], constraints[3]);
+                int topConstraint = (y == 0) ? 0 : PiecePrimitive.getBottom(board[(y - 1) * width + x]);
+                int leftConstraint = (x == 0) ? 0 : PiecePrimitive.getRight(board[y * width + (x - 1)]);
+                candidateList[cursor] = neighborIndex.getCandidates(topConstraint, leftConstraint);
                 iterDesde[cursor] = 0;
             }
 
@@ -158,17 +197,19 @@ public class EternitySolverEngine {
                     board[cursor] = piece;
                     pieceUsed[pieceId] = true;
                     iterDesde[cursor] = i + 1;
-                    pruner.onPiecePlaced(piece);
+                    currentPlacedCount++;
+                    placedBatch++;
 
-                    if (statistics != null)
-                        statistics.incrementPiecesPlaced(1);
-
-                    if (cursor + 1 > bestPlacedCount) {
-                        bestPlacedCount = cursor + 1;
-                        System.arraycopy(board, 0, bestBoard, 0, totalCells);
-                        bestScore = getBestBoard().computeScore();
-                        if (statistics != null)
-                            statistics.updateBestBoard(getBestBoard());
+                    if (currentPlacedCount > bestPlacedCount) {
+                        bestPlacedCount = currentPlacedCount;
+                        synchronized (bestBoardLock) {
+                            System.arraycopy(board, 0, bestBoard, 0, totalCells);
+                        }
+                        BoardPrimitive snapshot = getBestBoard();
+                        bestScore = snapshot.computeScore();
+                        if (statistics != null) {
+                            statistics.updateBestBoard(snapshot);
+                        }
                     }
 
                     placed = true;
@@ -193,16 +234,14 @@ public class EternitySolverEngine {
                 int removedId = PiecePrimitive.getId(removedPiece);
                 ensurePieceUsedCapacity(removedId);
                 pieceUsed[removedId] = false;
-                pruner.onPieceRemoved(removedPiece);
                 board[cursor] = 0;
+                currentPlacedCount--;
             }
         }
-    }
-
-    private int[] getBoardConstraints(int x, int y) {
-        int top = (y == 0) ? 0 : PiecePrimitive.getBottom(board[(y - 1) * width + x]);
-        int left = (x == 0) ? 0 : PiecePrimitive.getRight(board[y * width + (x - 1)]);
-        return new int[] { top, 0, 0, left }; // Right and Bottom are unknown in row-scan
+        iterations += localIterations;
+        if (statistics != null && placedBatch > 0) {
+            statistics.incrementPiecesPlaced(placedBatch);
+        }
     }
 
     private boolean matchesBoard(long piece, int x, int y) {
@@ -250,8 +289,10 @@ public class EternitySolverEngine {
 
     public BoardPrimitive getBestBoard() {
         BoardPrimitive res = new BoardPrimitive(width, height);
-        for (int i = 0; i < totalCells; i++) {
-            res.placePiece(i % width, i / width, bestBoard[i]);
+        synchronized (bestBoardLock) {
+            for (int i = 0; i < totalCells; i++) {
+                res.placePiece(i % width, i / width, bestBoard[i]);
+            }
         }
         return res;
     }
@@ -261,6 +302,6 @@ public class EternitySolverEngine {
     }
 
     public int getBestScore() {
-        return getBestBoard().computeScore();
+        return bestScore;
     }
 }

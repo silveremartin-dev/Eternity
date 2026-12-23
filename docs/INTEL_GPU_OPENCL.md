@@ -8,7 +8,7 @@
 
 ### Option A: Using `clinfo` CLI
 ```powershell
-# Install clinfo via Chocolatey
+# Install Intel OpenCL runtime via Chocolatey (install clinfo separately if needed)
 choco install opencl-intel-cpu-runtime
 
 # Run diagnostics

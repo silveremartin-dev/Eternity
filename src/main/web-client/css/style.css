@@ -195,15 +195,23 @@ body {
     position: relative;
 }
 
+.cell.corner {
+    border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.cell.edge-piece {
+    border: 1px solid rgba(16, 185, 129, 0.25);
+}
+
 .cell.filled {
     background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
 }
 
-.cell.corner {
+.cell.filled.corner {
     background: linear-gradient(135deg, var(--accent-warning), #d97706);
 }
 
-.cell.edge-piece {
+.cell.filled.edge-piece {
     background: linear-gradient(135deg, var(--accent-success), #059669);
 }
 

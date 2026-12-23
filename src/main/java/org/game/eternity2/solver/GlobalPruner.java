@@ -8,15 +8,25 @@ import java.util.Arrays;
  */
 public class GlobalPruner {
 
+    private final int[] initialColorCounts; // Snapshot for fast reset
     private final int[] colorCounts; // Remaining available edges of each color
     private final int totalPieces;
     private int placedCount;
 
     public GlobalPruner(long[] allPieces) {
         this.colorCounts = new int[256];
-        this.totalPieces = allPieces.length;
+        this.initialColorCounts = new int[256];
+        this.totalPieces = allPieces != null ? allPieces.length : 0;
         this.placedCount = 0;
-        initialize(allPieces);
+        if (allPieces != null) {
+            initialize(allPieces);
+        }
+        System.arraycopy(this.colorCounts, 0, this.initialColorCounts, 0, 256);
+    }
+
+    public void reset() {
+        System.arraycopy(this.initialColorCounts, 0, this.colorCounts, 0, 256);
+        this.placedCount = 0;
     }
 
     private void initialize(long[] allPieces) {

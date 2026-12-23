@@ -65,7 +65,7 @@ public class EternityClient {
     // gRPC-based fields
     private EternityGrpcClient grpcClient;
 
-    private boolean isConnected;
+    private volatile boolean isConnected;
     private EternityUser user;
     private ClientStatistics statistics;
     private JobExecutor executor;
@@ -128,10 +128,23 @@ public class EternityClient {
                 if (ui != null)
                     ui.log("Connecting to " + DEFAULT_SERVER_IP + ":" + DEFAULT_PORT + "...");
                 socket = new Socket(DEFAULT_SERVER_IP, DEFAULT_PORT);
+                socket.setSoTimeout(300_000);
                 out = new ObjectOutputStream(socket.getOutputStream());
+                out.flush();
                 in = new ObjectInputStream(socket.getInputStream());
                 java.io.ObjectInputFilter filter = java.io.ObjectInputFilter.Config.createFilter(
-                    "org.game.eternity2.**;java.lang.*;java.util.*;[J;[I;[Ljava.lang.String;;!*"
+                    "maxdepth=12;maxrefs=2000;maxarray=4096;maxbytes=2097152;"
+                    + "org.game.eternity2.server.EternityPacket;"
+                    + "org.game.eternity2.server.EternityPacket$Command;"
+                    + "org.game.eternity2.server.EternityUser;"
+                    + "org.game.eternity2.server.Job;"
+                    + "org.game.eternity2.server.Job$Position;"
+                    + "org.game.eternity2.server.ServerStatus;"
+                    + "org.game.eternity2.model.BoardPrimitive;"
+                    + "java.time.Ser;java.time.Duration;"
+                    + "java.lang.String;java.lang.Double;java.lang.Integer;java.lang.Long;java.lang.Enum;java.lang.Number;"
+                    + "java.util.ArrayList;java.util.List;java.util.Collections$EmptyList;"
+                    + "[J;[I;[Ljava.lang.String;;!*"
                 );
                 in.setObjectInputFilter(filter);
                 isConnected = true;
@@ -314,7 +327,7 @@ public class EternityClient {
                 break;
 
             case MESSAGE:
-                String msg = (String) packet.getPayload();
+                String msg = packet.getPayload() instanceof String s ? s : String.valueOf(packet.getPayload());
                 if (ui != null)
                     ui.log("Server: " + msg);
 
@@ -369,6 +382,7 @@ public class EternityClient {
             if (ui != null)
                 ui.log("Error sending packet: " + e.getMessage());
             logger.error("Packet send error", e);
+            disconnect();
         }
     }
 

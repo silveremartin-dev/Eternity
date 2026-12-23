@@ -23,6 +23,8 @@
  */
 package org.game.eternity2.kernel;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import uk.ac.manchester.tornado.api.ImmutableTaskGraph;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
@@ -30,16 +32,18 @@ import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 
 /**
  * Driver to execute the EternityKernel on GPU using TornadoVM.
- * Optimized for Java 25 with Execution Plans.
+ * Optimized for Java 25 with Execution Plans and automatic CPU fallback.
  * 
  * @author Silvere Martin-Michiellot
  * @author Antigravity
  * @since 1.0
  */
-public class TornadoEternityDriver {
+public class TornadoEternityDriver implements AutoCloseable {
+    private static final Logger logger = LogManager.getLogger(TornadoEternityDriver.class);
 
     private final TaskGraph taskGraph;
-    private final TornadoExecutionPlan executionPlan;
+    private TornadoExecutionPlan executionPlan;
+    private volatile boolean gpuAvailable = true;
 
     private final int[] packedConstraints;
     private final int[] mask;
@@ -52,24 +56,59 @@ public class TornadoEternityDriver {
         this.candidates = piecesPool;
         this.results = new int[piecesPool.length];
 
-        this.taskGraph = new TaskGraph("eternity")
-                .transferToDevice(DataTransferMode.EVERY_EXECUTION, packedConstraints, mask)
-                .transferToDevice(DataTransferMode.FIRST_EXECUTION, candidates)
-                .task("check", EternityKernel::checkCandidatesBitwise, packedConstraints, mask, candidates, results)
-                .transferToHost(DataTransferMode.EVERY_EXECUTION, results);
+        TaskGraph graph = null;
+        TornadoExecutionPlan plan = null;
+        try {
+            graph = new TaskGraph("eternity")
+                    .transferToDevice(DataTransferMode.EVERY_EXECUTION, packedConstraints, mask)
+                    .transferToDevice(DataTransferMode.FIRST_EXECUTION, candidates)
+                    .task("check", EternityKernel::checkCandidatesBitwise, packedConstraints, mask, candidates, results)
+                    .transferToHost(DataTransferMode.EVERY_EXECUTION, results);
 
-        ImmutableTaskGraph immutableTaskGraph = taskGraph.snapshot();
-        this.executionPlan = new TornadoExecutionPlan(immutableTaskGraph);
+            ImmutableTaskGraph immutableTaskGraph = graph.snapshot();
+            plan = new TornadoExecutionPlan(immutableTaskGraph);
+        } catch (Throwable t) {
+            logger.warn("TornadoVM GPU initialization failed ({}); falling back to CPU execution.", t.getMessage());
+            gpuAvailable = false;
+        }
+        this.taskGraph = graph;
+        this.executionPlan = plan;
     }
 
-    public void solve(int packedTarget, int activeMask, int[] currentResults) {
+    public synchronized void solve(int packedTarget, int activeMask, int[] currentResults) {
         this.packedConstraints[0] = packedTarget;
         this.mask[0] = activeMask;
 
-        // Execute on GPU using the modern Execution Plan API
-        executionPlan.execute();
+        if (gpuAvailable && executionPlan != null) {
+            try {
+                executionPlan.execute();
+            } catch (Throwable t) {
+                logger.warn("TornadoVM execution failed ({}); switching to CPU fallback.", t.getMessage());
+                gpuAvailable = false;
+                EternityKernel.checkCandidatesBitwise(packedConstraints, mask, candidates, results);
+            }
+        } else {
+            EternityKernel.checkCandidatesBitwise(packedConstraints, mask, candidates, results);
+        }
 
-        // Copy results back
-        System.arraycopy(results, 0, currentResults, 0, results.length);
+        // Copy results back safely
+        int copyLen = Math.min(results.length, currentResults.length);
+        System.arraycopy(results, 0, currentResults, 0, copyLen);
+    }
+
+    public boolean isGpuAvailable() {
+        return gpuAvailable;
+    }
+
+    @Override
+    public synchronized void close() {
+        if (executionPlan != null) {
+            try {
+                executionPlan.close();
+            } catch (Exception e) {
+                logger.debug("Error closing TornadoExecutionPlan: {}", e.getMessage());
+            }
+            executionPlan = null;
+        }
     }
 }

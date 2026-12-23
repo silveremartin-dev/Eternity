@@ -98,7 +98,7 @@ public class JobManager {
     public Job getNextJob(String clientId) {
         Job job = pendingJobs.poll();
         if (job != null) {
-            JobStatus status = jobStatuses.get(job.getJobId());
+            JobStatus status = jobStatuses.computeIfAbsent(job.getJobId(), id -> new JobStatus(job));
             status.markDispatched(clientId);
             logger.info("Dispatched job {} to client {}", job.getJobId(), clientId);
         }
@@ -140,9 +140,11 @@ public class JobManager {
      * @param result Result board
      */
     public void markClientJobCompleted(String clientId, BoardPrimitive result) {
+        if (clientId == null) {
+            return;
+        }
         for (JobStatus status : jobStatuses.values()) {
-            if (status.getState() == JobState.DISPATCHED && clientId.equals(status.assignedClientId)) {
-                status.markCompleted(result);
+            if (status.completeIfAssignedTo(clientId, result)) {
                 logger.info("Job {} completed by client {}", status.getJob().getJobId(), clientId);
                 return;
             }
@@ -151,17 +153,18 @@ public class JobManager {
     }
 
     /**
-     * Mark the active job assigned to the given client as failed and re-queue it.
+     * Mark all active jobs assigned to the given client as failed and re-queue them.
      *
      * @param clientId ID of the client
      */
     public void markClientJobFailed(String clientId) {
+        if (clientId == null) {
+            return;
+        }
         for (JobStatus status : jobStatuses.values()) {
-            if (status.getState() == JobState.DISPATCHED && clientId.equals(status.assignedClientId)) {
-                status.markFailed();
+            if (status.failIfAssignedTo(clientId)) {
                 pendingJobs.offer(status.getJob());
                 logger.warn("Job {} failed (client {} disconnected), re-queued", status.getJob().getJobId(), clientId);
-                return;
             }
         }
     }
@@ -208,23 +211,41 @@ public class JobManager {
             this.state = JobState.PENDING;
         }
 
-        public void markDispatched(String clientId) {
+        public synchronized void markDispatched(String clientId) {
             this.state = JobState.DISPATCHED;
             this.assignedClientId = clientId;
             this.dispatchedTimestamp = System.currentTimeMillis();
         }
 
-        public void markCompleted(BoardPrimitive result) {
+        public synchronized void markCompleted(BoardPrimitive result) {
             this.state = JobState.COMPLETED;
             this.result = result;
         }
 
-        public void markFailed() {
+        public synchronized boolean completeIfAssignedTo(String clientId, BoardPrimitive result) {
+            if (this.state == JobState.DISPATCHED && clientId.equals(this.assignedClientId)) {
+                this.state = JobState.COMPLETED;
+                this.result = result;
+                return true;
+            }
+            return false;
+        }
+
+        public synchronized boolean failIfAssignedTo(String clientId) {
+            if (this.state == JobState.DISPATCHED && clientId.equals(this.assignedClientId)) {
+                this.state = JobState.PENDING;
+                this.assignedClientId = null;
+                return true;
+            }
+            return false;
+        }
+
+        public synchronized void markFailed() {
             this.state = JobState.PENDING;
             this.assignedClientId = null;
         }
 
-        public JobState getState() {
+        public synchronized JobState getState() {
             return state;
         }
 

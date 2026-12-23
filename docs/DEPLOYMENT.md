@@ -6,11 +6,11 @@
 
 ## Table of Contents
 
-1. [Local Deployment](#local-deployment)
-2. [Docker Deployment](#docker-deployment)
-3. [Kubernetes Deployment](#kubernetes-deployment)
-4. [Monitoring & Observability](#monitoring--observability)
-5. [Environment Variables Reference](#environment-variables-reference)
+1. [Local Deployment](#1-local-deployment)
+2. [Docker Deployment](#2-docker-deployment)
+3. [Kubernetes Deployment](#3-kubernetes-deployment)
+4. [Monitoring & Observability](#4-monitoring--observability)
+5. [Environment Variables Reference](#5-environment-variables-reference)
 
 ---
 
@@ -35,14 +35,14 @@ chmod +x scripts/deploy-local.sh
 
 ### Manual Build & Run
 ```bash
-# Build JAR
-mvn clean package -DskipTests
+# Build JAR and copy runtime dependencies
+mvn clean package dependency:copy-dependencies -DskipTests
 
-# Run Server Node
-java --enable-preview -cp target/eternity-1.0-SNAPSHOT.jar org.game.eternity2.server.ServerApp
+# Run Server Node (Maven exec:java)
+MAVEN_OPTS="--enable-preview" mvn compile exec:java -Dexec.mainClass="org.game.eternity2.server.EternityServer"
 
-# Run Solver Client Node
-java --enable-preview -cp target/eternity-1.0-SNAPSHOT.jar org.game.eternity2.client.ClientApp
+# Run Solver Client Node (Maven exec:java)
+MAVEN_OPTS="--enable-preview" mvn compile exec:java -Dexec.mainClass="org.game.eternity2.client.EternityClient"
 ```
 
 ---
@@ -132,15 +132,17 @@ scrape_configs:
 
 | Variable | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `SERVER_PORT` | `int` | `12345` | Master server TCP listening port |
-| `REDIS_HOST` | `string` | `localhost` | Redis server hostname for distributed queues |
+| `REDIS_HOST` | `string` | `localhost` | Redis server hostname for distributed cache/queues |
 | `REDIS_PORT` | `int` | `6379` | Redis server port |
 | `DB_ENABLED` | `boolean` | `true` | Enable/disable PostgreSQL storage |
 | `DB_URL` | `string` | `jdbc:postgresql://localhost:5432/eternity` | PostgreSQL connection string |
 | `DB_USER` | `string` | `postgres` | Database username |
 | `DB_PASSWORD` | `string` | `postgres` | Database password |
-| `JWT_SECRET` | `string` | *(Auto-generated 256-bit)* | Secret key for JWT token signing |
-| `ETERNITY_LANG` | `string` | `en` | Interface language (`en`, `fr`) |
+| `AUTH_ENABLED` | `boolean` | `true` | Enable/disable JWT authentication on gRPC |
+| `JWT_SECRET` | `string` | *(Auto-generated 256-bit)* | Secret key for JWT token signing (min 32 bytes) |
+| `JWT_VALIDITY_HOURS` | `long` | `24` | JWT token validity duration in hours |
+| `WS_ALLOWED_ORIGINS` | `string` | *(localhost / file)* | Comma-separated allowed WebSocket `Origin` headers |
+| `ETERNITY_LANG` | `string` | `en` | Interface language (`en`, `fr`, `de`, `es`) |
 
 ---
 
